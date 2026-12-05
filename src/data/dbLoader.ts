@@ -1,0 +1,476 @@
+import teamsRaw from './teams.json';
+import venuesRaw from './venues.json';
+import squads2027Raw from './ipl2027_squads.json';
+import auctionPool2027Raw from './ipl2027_auction_pool.json';
+import ratings2027Raw from './ipl2027_ratings.json';
+import { generatePlayer, generateTeamScouts, generateTeamStaff } from './playerGenerator';
+import { SeededRNG } from '../engine/rng';
+import {
+  BattingHand,
+  BowlingStyle,
+  Player,
+  PlayerRole,
+  Team,
+  Venue,
+} from '../engine/types';
+import { createEmptySeasonStats, getPlayerOverall } from '../engine/playerUtils';
+
+export interface DatabasePack {
+  version: number;
+  name: string;
+  teams: typeof teamsRaw;
+  venues: Venue[];
+  players?: Player[];
+}
+
+export function loadDefaultVenues(): Record<string, Venue> {
+  const map: Record<string, Venue> = {};
+  for (const v of venuesRaw as Venue[]) {
+    map[v.id] = { ...v };
+  }
+  return map;
+}
+
+function mapAuctionSet(rawSet: string, basePriceCr: number, isUncapped: boolean): Player['auctionSet'] {
+  if (isUncapped || rawSet.startsWith('U')) return 'UNCAPPED';
+  if (basePriceCr >= 2.0 && (rawSet.endsWith('1') || rawSet === 'BA1' || rawSet === 'AL1' || rawSet === 'FA1')) {
+    return 'MARQUEE';
+  }
+  if (rawSet.startsWith('BA')) return 'BATTERS';
+  if (rawSet.startsWith('AL')) return 'ALL_ROUNDERS';
+  if (rawSet.startsWith('WK')) return 'WICKETKEEPERS';
+  if (rawSet.startsWith('FA')) return 'FAST_BOWLERS';
+  if (rawSet.startsWith('SP')) return 'SPINNERS';
+  return 'BATTERS';
+}
+
+function inferTierFromSalary(salaryCr: number): 'MARQUEE' | 'STARTER' | 'SQUAD' {
+  if (salaryCr >= 10) return 'MARQUEE';
+  if (salaryCr >= 3) return 'STARTER';
+  return 'SQUAD';
+}
+
+function inferTierFromAuction(basePriceCr: number, isUncapped: boolean): 'MARQUEE' | 'STARTER' | 'SQUAD' | 'DOMESTIC' {
+  if (isUncapped) return basePriceCr >= 0.4 ? 'SQUAD' : 'DOMESTIC';
+  if (basePriceCr >= 1.5) return 'MARQUEE';
+  if (basePriceCr >= 0.75) return 'STARTER';
+  return 'SQUAD';
+}
+
+export type FixedRatingEntry = {
+  key: string;
+  name: string;
+  ratingMode: string;
+  role?: PlayerRole;
+  isOverseas?: boolean;
+  basePriceCr?: number;
+  batting?: Player['batting'];
+  bowling?: Player['bowling'];
+  mental?: Player['mental'];
+  fielding?: { catching: number };
+  physical?: { fitness: number };
+  fatigue?: number;
+};
+
+export const CUSTOM_RATINGS_STORAGE_KEY = 'ipl_custom_player_ratings_v1';
+
+export function loadCustomRatingsMap(): Record<string, FixedRatingEntry> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_RATINGS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCustomRatingsMap(map: Record<string, FixedRatingEntry>): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(CUSTOM_RATINGS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function clearCustomRatingsMap(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(CUSTOM_RATINGS_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+const RATINGS_BY_KEY = new Map<string, FixedRatingEntry>();
+const RATINGS_BY_NAME = new Map<string, FixedRatingEntry>();
+for (const r of ratings2027Raw.players as FixedRatingEntry[]) {
+  if (r.ratingMode === 'fixed') {
+    RATINGS_BY_KEY.set(r.key, r);
+    RATINGS_BY_NAME.set(r.name, r);
+  }
+}
+
+function buildRealPlayer(
+  rng: SeededRNG,
+  id: string,
+  spec: {
+    name: string;
+    role: PlayerRole;
+    nationality: string;
+    isOverseas: boolean;
+    age?: number;
+    battingHand?: BattingHand;
+    bowlingStyle?: BowlingStyle;
+    isUncapped?: boolean;
+    salaryCr: number;
+    basePriceCr: number;
+    auctionSet?: Player['auctionSet'];
+    tier: 'MARQUEE' | 'STARTER' | 'SQUAD' | 'DOMESTIC';
+    teamId: string | null;
+  }
+): Player {
+  // Generate calibrated attributes for the role & tier, then overlay real metadata
+  const template = generatePlayer(rng, id, {
+    tier: spec.tier,
+    isOverseas: spec.isOverseas,
+    role: spec.role,
+  });
+
+  template.name = spec.name;
+  template.nationality = spec.nationality;
+  template.isOverseas = spec.isOverseas;
+  if (spec.age !== undefined) template.age = spec.age;
+  if (spec.battingHand !== undefined) template.battingHand = spec.battingHand;
+  if (spec.bowlingStyle !== undefined) template.bowlingStyle = spec.bowlingStyle;
+  if (spec.isUncapped !== undefined) template.isUncapped = spec.isUncapped;
+  template.basePriceCr = spec.basePriceCr;
+  if (spec.auctionSet) template.auctionSet = spec.auctionSet;
+  template.contract = {
+    teamId: spec.teamId,
+    salaryCr: spec.salaryCr,
+    yearsRemaining: spec.teamId ? rng.int(1, 3) : 0,
+  };
+  template.seasonStats = createEmptySeasonStats();
+
+  // Apply custom localStorage overrides first, then hand-calibrated real-world ratings
+  const customMap = loadCustomRatingsMap();
+  const lookupKey = spec.teamId ? `${spec.teamId}:${spec.name}` : id;
+  const fixed =
+    customMap[lookupKey] ??
+    customMap[spec.name] ??
+    RATINGS_BY_KEY.get(lookupKey) ??
+    RATINGS_BY_NAME.get(spec.name);
+  if (fixed) {
+    if (fixed.role) template.role = fixed.role;
+    if (fixed.isOverseas !== undefined) template.isOverseas = fixed.isOverseas;
+    if (fixed.basePriceCr !== undefined) template.basePriceCr = fixed.basePriceCr;
+    if (fixed.batting) template.batting = { ...fixed.batting };
+    if (fixed.bowling) template.bowling = { ...fixed.bowling };
+    if (fixed.mental) template.mental = { ...fixed.mental };
+    if (fixed.fielding) template.fielding.catching = fixed.fielding.catching;
+    if (fixed.physical) template.physical.fitness = fixed.physical.fitness;
+    if (fixed.fatigue !== undefined) template.fatigue = fixed.fatigue;
+  }
+
+  return template;
+}
+
+export function autoPickPlayingXI(team: Team, players: Record<string, Player>): {
+  playingXIIds: string[];
+  impactPlayerIds: string[];
+  captainId: string | null;
+  viceCaptainId: string | null;
+  wicketkeeperId: string | null;
+} {
+  const available = team.squadIds
+    .map((id) => players[id])
+    .filter((p) => p && !p.injury)
+    .sort((a, b) => getPlayerOverall(b) - getPlayerOverall(a));
+
+  const picked: Player[] = [];
+  let overseasCount = 0;
+
+  const canPick = (p: Player) => {
+    if (picked.some((x) => x.id === p.id)) return false;
+    if (p.isOverseas && overseasCount >= 4) return false;
+    return true;
+  };
+
+  const addPlayer = (p: Player | undefined) => {
+    if (!p || !canPick(p)) return false;
+    picked.push(p);
+    if (p.isOverseas) overseasCount++;
+    return true;
+  };
+
+  // 1. Ensure at least 1 Wicketkeeper
+  const wk = available.find((p) => p.role === 'WICKETKEEPER' && canPick(p));
+  addPlayer(wk);
+
+  // 2. Ensure at least 2 Openers/Top Order
+  for (const p of available.filter((x) => x.role === 'OPENER' || x.role === 'TOP_ORDER')) {
+    if (picked.filter((x) => x.role === 'OPENER' || x.role === 'TOP_ORDER').length >= 3) break;
+    addPlayer(p);
+  }
+
+  // 3. Ensure at least 4 Bowlers
+  const bowlers = available.filter(
+    (x) =>
+      x.role === 'PACE_BOWLER' ||
+      x.role === 'SPIN_BOWLER' ||
+      x.role === 'ALL_ROUNDER_PACE' ||
+      x.role === 'ALL_ROUNDER_SPIN'
+  );
+  for (const b of bowlers) {
+    if (
+      picked.filter(
+        (x) =>
+          x.role === 'PACE_BOWLER' ||
+          x.role === 'SPIN_BOWLER' ||
+          x.role === 'ALL_ROUNDER_PACE' ||
+          x.role === 'ALL_ROUNDER_SPIN'
+      ).length >= 5
+    ) {
+      break;
+    }
+    addPlayer(b);
+  }
+
+  // 4. Fill remaining up to 11 by highest OVR
+  for (const p of available) {
+    if (picked.length >= 11) break;
+    addPlayer(p);
+  }
+
+  const orderWeight = (role: PlayerRole): number => {
+    switch (role) {
+      case 'OPENER': return 1;
+      case 'TOP_ORDER': return 2;
+      case 'MIDDLE_ORDER': return 3;
+      case 'WICKETKEEPER': return 4;
+      case 'ALL_ROUNDER_PACE':
+      case 'ALL_ROUNDER_SPIN': return 5;
+      case 'FINISHER': return 6;
+      case 'SPIN_BOWLER': return 7;
+      case 'PACE_BOWLER': return 8;
+    }
+  };
+  picked.sort((a, b) => orderWeight(a.role) - orderWeight(b.role));
+
+  const pickedIds = new Set(picked.map((p) => p.id));
+  const impactSubs = available.filter((p) => !pickedIds.has(p.id)).slice(0, 4).map((p) => p.id);
+
+  const captain = [...picked].sort((a, b) => b.mental.leadership - a.mental.leadership)[0] ?? picked[0];
+  const vice = [...picked].filter((p) => p.id !== captain?.id).sort((a, b) => b.mental.leadership - a.mental.leadership)[0] ?? picked[1];
+  const keeper = picked.find((p) => p.role === 'WICKETKEEPER') ?? picked[0];
+
+  return {
+    playingXIIds: picked.map((p) => p.id),
+    impactPlayerIds: impactSubs,
+    captainId: captain?.id ?? null,
+    viceCaptainId: vice?.id ?? null,
+    wicketkeeperId: keeper?.id ?? null,
+  };
+}
+
+export function createInitialDatabase(rng: SeededRNG, userTeamId: string): {
+  teams: Record<string, Team>;
+  players: Record<string, Player>;
+  venues: Record<string, Venue>;
+  domesticPoolIds: string[];
+} {
+  const venues = loadDefaultVenues();
+  const teams: Record<string, Team> = {};
+  const players: Record<string, Player> = {};
+  const usedNames = new Set<string>();
+
+  const squadsMap = squads2027Raw.teams as Record<
+    string,
+    {
+      purseRemainingCr: number;
+      slotsToFill: number;
+      overseasSlotsToFill: number;
+      players: {
+        name: string;
+        role: PlayerRole;
+        nationality: string;
+        isOverseas: boolean;
+        salaryCr: number | null;
+      }[];
+    }
+  >;
+
+  let pCounter = 1;
+
+  // 1. Build 10 teams with real IPL 2027 post-retention squads
+  for (const raw of teamsRaw) {
+    const realTeamData = squadsMap[raw.id];
+    const purseRemaining = realTeamData?.purseRemainingCr ?? 25;
+    const salaryCap = 120;
+
+    const team: Team = {
+      id: raw.id,
+      name: raw.name,
+      shortName: raw.shortName,
+      primaryColor: raw.primaryColor,
+      secondaryColor: raw.secondaryColor,
+      homeVenueId: raw.homeVenueId,
+      aiStrategy: raw.aiStrategy as Team['aiStrategy'],
+      isUserControlled: raw.id === userTeamId,
+      squadIds: [],
+      playingXIIds: [],
+      impactPlayerIds: [],
+      captainId: null,
+      viceCaptainId: null,
+      wicketkeeperId: null,
+      tactics: {
+        powerplayApproach: 'AGGRESSIVE',
+        middleApproach: 'BALANCED',
+        deathApproach: 'AGGRESSIVE',
+        powerplayField: 'ATTACKING',
+        middleField: 'BALANCED',
+        deathField: 'DEATH_CONTAIN',
+        preferSpinVsLeftHanders: true,
+        saveBestDeathBowler: true,
+        autoPickXI: true,
+        bowlingPlan: {
+          powerplayBowlerIds: [],
+          middleBowlerIds: [],
+          deathBowlerIds: [],
+        },
+      },
+      trainingPlans: {},
+      staff: generateTeamStaff(rng, raw.id),
+      scouts: generateTeamScouts(rng, raw.id),
+      facilities: {
+        trainingGround: rng.int(2, 4),
+        academy: rng.int(2, 4),
+        medicalCenter: rng.int(2, 4),
+        stadium: rng.int(3, 5),
+      },
+      finances: {
+        purseRemainingCr: purseRemaining,
+        salaryCapCr: salaryCap,
+        clubBalanceCr: 85,
+        sponsorRevenueCr: 45,
+        ticketRevenueCr: 0,
+        centralRightsCr: 110,
+        merchandiseCr: 18,
+        prizeMoneyCr: 0,
+        playerWagesCr: Number((salaryCap - purseRemaining).toFixed(2)),
+        staffWagesCr: 0,
+        facilityUpkeepCr: 12,
+      },
+      board: {
+        target: raw.expectedTarget as Team['board']['target'],
+        confidence: 72,
+        fanMood: 75,
+        brandValueCr: raw.brandValueCr,
+        warningsIssued: 0,
+      },
+      titles: raw.titles,
+      dressingRoomCohesion: 76,
+    };
+    team.finances.staffWagesCr = Number(
+      team.staff.reduce((s, st) => s + st.salaryCr, 0).toFixed(2)
+    );
+
+    if (realTeamData) {
+      for (const rp of realTeamData.players) {
+        const pid = `p_${pCounter++}`;
+        const salary = rp.salaryCr ?? 2.0;
+        const tier = inferTierFromSalary(salary);
+        const player = buildRealPlayer(rng, pid, {
+          name: rp.name,
+          role: rp.role,
+          nationality: rp.nationality,
+          isOverseas: rp.isOverseas,
+          isUncapped: salary <= 1.0 && !rp.isOverseas,
+          salaryCr: salary,
+          basePriceCr: salary >= 10 ? 2.0 : salary >= 3 ? 1.0 : 0.3,
+          tier,
+          teamId: team.id,
+        });
+        usedNames.add(rp.name);
+        players[pid] = player;
+        team.squadIds.push(pid);
+      }
+    }
+
+    const selection = autoPickPlayingXI(team, players);
+    team.playingXIIds = selection.playingXIIds;
+    team.impactPlayerIds = selection.impactPlayerIds;
+    team.batFirstXIIds = [...selection.playingXIIds];
+    team.batFirstImpactIds = [...selection.impactPlayerIds];
+    team.bowlFirstXIIds = [...selection.playingXIIds];
+    team.bowlFirstImpactIds = [...selection.impactPlayerIds];
+    team.captainId = selection.captainId;
+    team.viceCaptainId = selection.viceCaptainId;
+    team.wicketkeeperId = selection.wicketkeeperId;
+
+    teams[team.id] = team;
+  }
+
+  // 2. Load 282 real IPL 2027 Mini-Auction Pool players
+  const domesticPoolIds: string[] = [];
+  for (const ap of auctionPool2027Raw.players) {
+    const tier = inferTierFromAuction(ap.basePriceCr, ap.isUncapped);
+    const mappedSet = mapAuctionSet(ap.auctionSet, ap.basePriceCr, ap.isUncapped);
+    const player = buildRealPlayer(rng, ap.id, {
+      name: ap.name,
+      role: ap.role as PlayerRole,
+      nationality: ap.nationality,
+      isOverseas: ap.isOverseas,
+      age: ap.age,
+      battingHand: ap.battingHand as BattingHand,
+      bowlingStyle: ap.bowlingStyle as BowlingStyle,
+      isUncapped: ap.isUncapped,
+      salaryCr: ap.basePriceCr,
+      basePriceCr: ap.basePriceCr,
+      auctionSet: mappedSet,
+      tier,
+      teamId: null,
+    });
+    usedNames.add(ap.name);
+    players[ap.id] = player;
+    domesticPoolIds.push(ap.id);
+  }
+
+  // 3. Extra domestic / U19 scouting prospects (~120 players) for multi-season scouting & regens
+  for (let i = 0; i < 120; i++) {
+    const pid = `p_youth_${pCounter++}`;
+    const player = generatePlayer(rng, pid, {
+      tier: i < 50 ? 'DOMESTIC' : 'YOUTH',
+      usedNames,
+    });
+    players[pid] = player;
+    domesticPoolIds.push(pid);
+  }
+
+  return { teams, players, venues, domesticPoolIds };
+}
+
+export function exportDatabasePack(teams: Record<string, Team>, venues: Record<string, Venue>, players: Record<string, Player>): string {
+  const pack = {
+    version: 1,
+    name: 'IPL 2027 Real Database Pack',
+    teams: Object.values(teams).map((t) => ({
+      id: t.id,
+      name: t.name,
+      shortName: t.shortName,
+      primaryColor: t.primaryColor,
+      secondaryColor: t.secondaryColor,
+      homeVenueId: t.homeVenueId,
+      aiStrategy: t.aiStrategy,
+      titles: t.titles,
+      brandValueCr: t.board.brandValueCr,
+      expectedTarget: t.board.target,
+    })),
+    venues: Object.values(venues),
+    players: Object.values(players),
+  };
+  return JSON.stringify(pack, null, 2);
+}

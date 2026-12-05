@@ -1,0 +1,1371 @@
+{
+  "meta": {
+    "season": "IPL 2027",
+    "asOf": "2026-12-04",
+    "description": "Post-retention/trade squads of all 10 franchises ahead of the 16 Dec 2026 Goa mini-auction.",
+    "sources": [
+      "cricketwinner.com IPL 2027 retention list (17-18 Nov 2026)",
+      "oneindia.com IPL 2027 retained players list"
+    ],
+    "notes": [
+      "salaryCr = retention/previous price in Cr as published; null = not published (Kyle Jamieson).",
+      "role (OPENER/TOP_ORDER/etc.) and nationality are NOT in the sources: they are best-effort tags added for the game, please verify.",
+      "SRH: sources list 18 retained but Shivam Mavi is also on the official auction list, so he is excluded here (17 players).",
+      "GT: source table listed 'Prithvi Raj' (probably Prithviraj Yarra, who is released); replaced with traded-in Harshal Patel.",
+      "DC: Kyle Jamieson is retained per purse arithmetic and absent from the auction list."
+    ]
+  },
+  "teams": {
+    "team_csk": {
+      "purseRemainingCr": 28.05,
+      "slotsToFill": 6,
+      "overseasSlotsToFill": 2,
+      "players": [
+        {
+          "name": "Sanju Samson",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 18.0
+        },
+        {
+          "name": "Ruturaj Gaikwad",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 18.0
+        },
+        {
+          "name": "Kartik Sharma",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 14.2
+        },
+        {
+          "name": "Shivam Dube",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 12.0
+        },
+        {
+          "name": "Noor Ahmad",
+          "role": "SPIN_BOWLER",
+          "nationality": "Afghanistan",
+          "isOverseas": true,
+          "salaryCr": 10.0
+        },
+        {
+          "name": "Liam Livingstone",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "England",
+          "isOverseas": true,
+          "salaryCr": 6.0
+        },
+        {
+          "name": "Rahul Chahar",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 5.2
+        },
+        {
+          "name": "Anshul Kamboj",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 3.4
+        },
+        {
+          "name": "Jack Edwards",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 3.0
+        },
+        {
+          "name": "Gurjapneet Singh",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 2.2
+        },
+        {
+          "name": "Dewald Brevis",
+          "role": "MIDDLE_ORDER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 2.2
+        },
+        {
+          "name": "Akeal Hosein",
+          "role": "SPIN_BOWLER",
+          "nationality": "West Indies",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Jamie Overton",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "England",
+          "isOverseas": true,
+          "salaryCr": 1.5
+        },
+        {
+          "name": "Sarfaraz Khan",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.75
+        },
+        {
+          "name": "Shreyas Gopal",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Ayush Mhatre",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Ramakrishan Ghosh",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Urvil Patel",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Mukesh Choudhary",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        }
+      ]
+    },
+    "team_mi": {
+      "purseRemainingCr": 32.6,
+      "slotsToFill": 9,
+      "overseasSlotsToFill": 2,
+      "players": [
+        {
+          "name": "Rohit Sharma",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 16.3
+        },
+        {
+          "name": "Suryakumar Yadav",
+          "role": "TOP_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 16.35
+        },
+        {
+          "name": "Tilak Varma",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 8.0
+        },
+        {
+          "name": "Ryan Rickelton",
+          "role": "WICKETKEEPER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 1.0
+        },
+        {
+          "name": "Quinton de Kock",
+          "role": "WICKETKEEPER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 1.0
+        },
+        {
+          "name": "Raj Bawa",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Corbin Bosch",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 0.75
+        },
+        {
+          "name": "Mitchell Santner",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "New Zealand",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Raghu Sharma",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Shardul Thakur",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Ashwani Kumar",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Jasprit Bumrah",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 18.0
+        },
+        {
+          "name": "Sherfane Rutherford",
+          "role": "FINISHER",
+          "nationality": "West Indies",
+          "isOverseas": true,
+          "salaryCr": 2.6
+        },
+        {
+          "name": "Will Jacks",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "England",
+          "isOverseas": true,
+          "salaryCr": 5.25
+        },
+        {
+          "name": "Naman Dhir",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 5.25
+        },
+        {
+          "name": "Arshdeep Singh",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 18.0
+        }
+      ]
+    },
+    "team_rcb": {
+      "purseRemainingCr": 14.15,
+      "slotsToFill": 5,
+      "overseasSlotsToFill": 1,
+      "players": [
+        {
+          "name": "Jordan Cox",
+          "role": "WICKETKEEPER",
+          "nationality": "England",
+          "isOverseas": true,
+          "salaryCr": 0.75
+        },
+        {
+          "name": "Tim David",
+          "role": "FINISHER",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 3.0
+        },
+        {
+          "name": "Venkatesh Iyer",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 7.0
+        },
+        {
+          "name": "Virat Kohli",
+          "role": "TOP_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 21.0
+        },
+        {
+          "name": "Devdutt Padikkal",
+          "role": "TOP_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Rajat Patidar",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 11.0
+        },
+        {
+          "name": "Phil Salt",
+          "role": "WICKETKEEPER",
+          "nationality": "England",
+          "isOverseas": true,
+          "salaryCr": 11.5
+        },
+        {
+          "name": "Kanishk Chouhan",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Rasikh Dar",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 6.0
+        },
+        {
+          "name": "Yash Dayal",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 5.0
+        },
+        {
+          "name": "Jacob Duffy",
+          "role": "PACE_BOWLER",
+          "nationality": "New Zealand",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Josh Hazlewood",
+          "role": "PACE_BOWLER",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 12.5
+        },
+        {
+          "name": "Vicky Ostwal",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Suyash Sharma",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 2.6
+        },
+        {
+          "name": "Abhinandan Singh",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Nuwan Thushara",
+          "role": "PACE_BOWLER",
+          "nationality": "Sri Lanka",
+          "isOverseas": true,
+          "salaryCr": 1.6
+        },
+        {
+          "name": "Bhuvneshwar Kumar",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 10.75
+        },
+        {
+          "name": "Krunal Pandya",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 5.75
+        },
+        {
+          "name": "Romario Shepherd",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "West Indies",
+          "isOverseas": true,
+          "salaryCr": 1.5
+        },
+        {
+          "name": "Jitesh Sharma",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 11.0
+        }
+      ]
+    },
+    "team_srh": {
+      "purseRemainingCr": 40.15,
+      "slotsToFill": 7,
+      "overseasSlotsToFill": 3,
+      "players": [
+        {
+          "name": "Heinrich Klaasen",
+          "role": "WICKETKEEPER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 23.0
+        },
+        {
+          "name": "Pat Cummins",
+          "role": "PACE_BOWLER",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 18.0
+        },
+        {
+          "name": "Abhishek Sharma",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 14.0
+        },
+        {
+          "name": "Ishan Kishan",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 11.25
+        },
+        {
+          "name": "Nitish Kumar Reddy",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 6.0
+        },
+        {
+          "name": "Salil Arora",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 1.5
+        },
+        {
+          "name": "Eshan Malinga",
+          "role": "PACE_BOWLER",
+          "nationality": "Sri Lanka",
+          "isOverseas": true,
+          "salaryCr": 1.2
+        },
+        {
+          "name": "Brydon Carse",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "England",
+          "isOverseas": true,
+          "salaryCr": 1.0
+        },
+        {
+          "name": "Harsh Dubey",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Praful Hinge",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Aniket Verma",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Shivang Kumar",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Sakib Hussain",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Krains Fuletra",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "T Natarajan",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 5.0
+        },
+        {
+          "name": "Khaleel Ahmed",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 4.8
+        },
+        {
+          "name": "Nathan Ellis",
+          "role": "PACE_BOWLER",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        }
+      ]
+    },
+    "team_kkr": {
+      "purseRemainingCr": 41.65,
+      "slotsToFill": 8,
+      "overseasSlotsToFill": 3,
+      "players": [
+        {
+          "name": "Cameron Green",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 25.2
+        },
+        {
+          "name": "Rinku Singh",
+          "role": "FINISHER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 13.0
+        },
+        {
+          "name": "Sunil Narine",
+          "role": "SPIN_BOWLER",
+          "nationality": "West Indies",
+          "isOverseas": true,
+          "salaryCr": 12.0
+        },
+        {
+          "name": "Varun Chakravarthy",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 12.0
+        },
+        {
+          "name": "Harshit Rana",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 4.0
+        },
+        {
+          "name": "Ramandeep Singh",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 4.0
+        },
+        {
+          "name": "Angkrish Raghuvanshi",
+          "role": "TOP_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 3.0
+        },
+        {
+          "name": "Finn Allen",
+          "role": "WICKETKEEPER",
+          "nationality": "New Zealand",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Vaibhav Arora",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 1.8
+        },
+        {
+          "name": "Rovman Powell",
+          "role": "FINISHER",
+          "nationality": "West Indies",
+          "isOverseas": true,
+          "salaryCr": 1.5
+        },
+        {
+          "name": "Tim Seifert",
+          "role": "WICKETKEEPER",
+          "nationality": "New Zealand",
+          "isOverseas": true,
+          "salaryCr": 1.5
+        },
+        {
+          "name": "Manish Pandey",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.75
+        },
+        {
+          "name": "Anukul Roy",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.4
+        },
+        {
+          "name": "Sarthak Ranjan",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Prashant Solanki",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Saurabh Dubey",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Kartik Tyagi",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        }
+      ]
+    },
+    "team_gt": {
+      "purseRemainingCr": 8.75,
+      "slotsToFill": 3,
+      "overseasSlotsToFill": 2,
+      "players": [
+        {
+          "name": "Rashid Khan",
+          "role": "SPIN_BOWLER",
+          "nationality": "Afghanistan",
+          "isOverseas": true,
+          "salaryCr": 18.0
+        },
+        {
+          "name": "Shubman Gill",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 16.5
+        },
+        {
+          "name": "Jos Buttler",
+          "role": "WICKETKEEPER",
+          "nationality": "England",
+          "isOverseas": true,
+          "salaryCr": 15.75
+        },
+        {
+          "name": "Mohammed Siraj",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 12.25
+        },
+        {
+          "name": "Kagiso Rabada",
+          "role": "PACE_BOWLER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 10.75
+        },
+        {
+          "name": "Prasidh Krishna",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 9.5
+        },
+        {
+          "name": "Sai Sudharsan",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 8.5
+        },
+        {
+          "name": "Jason Holder",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "West Indies",
+          "isOverseas": true,
+          "salaryCr": 7.0
+        },
+        {
+          "name": "Rahul Tewatia",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 4.0
+        },
+        {
+          "name": "Harshal Patel",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 4.0
+        },
+        {
+          "name": "Washington Sundar",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 3.2
+        },
+        {
+          "name": "Tom Banton",
+          "role": "WICKETKEEPER",
+          "nationality": "England",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Glenn Phillips",
+          "role": "WICKETKEEPER",
+          "nationality": "New Zealand",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Sai Kishore",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Gurnoor Brar",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 1.3
+        },
+        {
+          "name": "Arshad Khan",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 1.3
+        },
+        {
+          "name": "Ashok Sharma",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.9
+        },
+        {
+          "name": "Jayant Yadav",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.75
+        },
+        {
+          "name": "Kumar Kushagra",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.65
+        },
+        {
+          "name": "Nishant Sindhu",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Manav Suthar",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Anuj Rawat",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        }
+      ]
+    },
+    "team_rr": {
+      "purseRemainingCr": 27.05,
+      "slotsToFill": 6,
+      "overseasSlotsToFill": 3,
+      "players": [
+        {
+          "name": "Shubham Dubey",
+          "role": "FINISHER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.8
+        },
+        {
+          "name": "Donovan Ferreira",
+          "role": "FINISHER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 1.0
+        },
+        {
+          "name": "Yashasvi Jaiswal",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 18.0
+        },
+        {
+          "name": "Aman Rao",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Lhuan-dre Pretorius",
+          "role": "OPENER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Yash Punja",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Dasun Shanaka",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "Sri Lanka",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Vaibhav Sooryavanshi",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 1.1
+        },
+        {
+          "name": "Jofra Archer",
+          "role": "PACE_BOWLER",
+          "nationality": "England",
+          "isOverseas": true,
+          "salaryCr": 12.5
+        },
+        {
+          "name": "Ravi Bishnoi",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 7.2
+        },
+        {
+          "name": "Nandre Burger",
+          "role": "PACE_BOWLER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 3.5
+        },
+        {
+          "name": "Sushant Mishra",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.9
+        },
+        {
+          "name": "Manimaran Siddharth",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.75
+        },
+        {
+          "name": "Brijesh Sharma",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Sandeep Sharma",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.5
+        },
+        {
+          "name": "Riyan Parag",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 14.0
+        },
+        {
+          "name": "Ravindra Jadeja",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 14.0
+        },
+        {
+          "name": "Dhruv Jurel",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 14.0
+        },
+        {
+          "name": "Mohammed Shami",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 8.0
+        }
+      ]
+    },
+    "team_dc": {
+      "purseRemainingCr": 39.5,
+      "slotsToFill": 9,
+      "overseasSlotsToFill": 4,
+      "players": [
+        {
+          "name": "David Miller",
+          "role": "FINISHER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "KL Rahul",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 14.0
+        },
+        {
+          "name": "Sameer Rizvi",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.95
+        },
+        {
+          "name": "Ashutosh Sharma",
+          "role": "FINISHER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 3.8
+        },
+        {
+          "name": "Prithvi Shaw",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.75
+        },
+        {
+          "name": "Tristan Stubbs",
+          "role": "MIDDLE_ORDER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 10.0
+        },
+        {
+          "name": "Madhav Tiwari",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.4
+        },
+        {
+          "name": "Mukesh Kumar",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 8.0
+        },
+        {
+          "name": "Auqib Nabi",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 8.4
+        },
+        {
+          "name": "Zeeshan Ansari",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.4
+        },
+        {
+          "name": "Rishabh Pant",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 15.0
+        },
+        {
+          "name": "Lungi Ngidi",
+          "role": "PACE_BOWLER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Vipraj Nigam",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.5
+        },
+        {
+          "name": "Tripurana Vijay",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Axar Patel",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 16.5
+        },
+        {
+          "name": "Kyle Jamieson",
+          "role": "PACE_BOWLER",
+          "nationality": "New Zealand",
+          "isOverseas": true,
+          "salaryCr": null
+        }
+      ]
+    },
+    "team_lsg": {
+      "purseRemainingCr": 47.45,
+      "slotsToFill": 7,
+      "overseasSlotsToFill": 3,
+      "players": [
+        {
+          "name": "Nicholas Pooran",
+          "role": "WICKETKEEPER",
+          "nationality": "West Indies",
+          "isOverseas": true,
+          "salaryCr": 21.0
+        },
+        {
+          "name": "Mayank Yadav",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 11.0
+        },
+        {
+          "name": "Josh Inglis",
+          "role": "WICKETKEEPER",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 8.6
+        },
+        {
+          "name": "Abdul Samad",
+          "role": "FINISHER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 4.2
+        },
+        {
+          "name": "Ayush Badoni",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 4.0
+        },
+        {
+          "name": "Kuldeep Yadav",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 13.5
+        },
+        {
+          "name": "Sam Curran",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "England",
+          "isOverseas": true,
+          "salaryCr": 2.4
+        },
+        {
+          "name": "Mohsin Khan",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 4.0
+        },
+        {
+          "name": "Mitchell Marsh",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 3.4
+        },
+        {
+          "name": "Mukul Choudhary",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 2.6
+        },
+        {
+          "name": "Shahbaz Ahmed",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 2.4
+        },
+        {
+          "name": "Akshat Raghuwanshi",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 2.2
+        },
+        {
+          "name": "Aiden Markram",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 2.0
+        },
+        {
+          "name": "Arshin Kulkarni",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Digvesh Rathi",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Prince Yadav",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Akash Singh",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Arjun Tendulkar",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        }
+      ]
+    },
+    "team_pbks": {
+      "purseRemainingCr": 18.6,
+      "slotsToFill": 6,
+      "overseasSlotsToFill": 2,
+      "players": [
+        {
+          "name": "Hardik Pandya",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 18.0
+        },
+        {
+          "name": "Shreyas Iyer",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 26.75
+        },
+        {
+          "name": "Yuzvendra Chahal",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 18.0
+        },
+        {
+          "name": "Prabhsimran Singh",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 4.0
+        },
+        {
+          "name": "Priyansh Arya",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 3.8
+        },
+        {
+          "name": "Shashank Singh",
+          "role": "FINISHER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 5.5
+        },
+        {
+          "name": "Cooper Connolly",
+          "role": "ALL_ROUNDER_SPIN",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 3.0
+        },
+        {
+          "name": "Azmatullah Omarzai",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "Afghanistan",
+          "isOverseas": true,
+          "salaryCr": 7.0
+        },
+        {
+          "name": "Marco Jansen",
+          "role": "PACE_BOWLER",
+          "nationality": "South Africa",
+          "isOverseas": true,
+          "salaryCr": 11.0
+        },
+        {
+          "name": "Yash Thakur",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 1.6
+        },
+        {
+          "name": "Marcus Stoinis",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 11.0
+        },
+        {
+          "name": "Ben Dwarshuis",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 4.4
+        },
+        {
+          "name": "Vijaykumar Vyshak",
+          "role": "PACE_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 1.8
+        },
+        {
+          "name": "Harpreet Brar",
+          "role": "SPIN_BOWLER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 1.5
+        },
+        {
+          "name": "Vishnu Vinod",
+          "role": "WICKETKEEPER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.95
+        },
+        {
+          "name": "Xavier Bartlett",
+          "role": "PACE_BOWLER",
+          "nationality": "Australia",
+          "isOverseas": true,
+          "salaryCr": 0.8
+        },
+        {
+          "name": "Suryansh Shedge",
+          "role": "ALL_ROUNDER_PACE",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Musheer Khan",
+          "role": "MIDDLE_ORDER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        },
+        {
+          "name": "Harnoor Singh",
+          "role": "OPENER",
+          "nationality": "India",
+          "isOverseas": false,
+          "salaryCr": 0.3
+        }
+      ]
+    }
+  }
+}

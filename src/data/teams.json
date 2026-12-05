@@ -1,0 +1,122 @@
+[
+  {
+    "id": "team_mi",
+    "name": "Mumbai Indians",
+    "shortName": "MI",
+    "primaryColor": "#004BA0",
+    "secondaryColor": "#D1AB3E",
+    "homeVenueId": "ven_wankhede",
+    "aiStrategy": "BUY_STARS",
+    "titles": 5,
+    "brandValueCr": 890,
+    "expectedTarget": "WIN_TITLE"
+  },
+  {
+    "id": "team_csk",
+    "name": "Chennai Super Kings",
+    "shortName": "CSK",
+    "primaryColor": "#F9CD05",
+    "secondaryColor": "#1D428A",
+    "homeVenueId": "ven_chepauk",
+    "aiStrategy": "BALANCED_SQUAD",
+    "titles": 5,
+    "brandValueCr": 920,
+    "expectedTarget": "WIN_TITLE"
+  },
+  {
+    "id": "team_rcb",
+    "name": "Royal Challengers Bengaluru",
+    "shortName": "RCB",
+    "primaryColor": "#EC1C24",
+    "secondaryColor": "#2B2A29",
+    "homeVenueId": "ven_chinnaswamy",
+    "aiStrategy": "BUY_STARS",
+    "titles": 0,
+    "brandValueCr": 840,
+    "expectedTarget": "MAKE_PLAYOFFS"
+  },
+  {
+    "id": "team_kkr",
+    "name": "Kolkata Knight Riders",
+    "shortName": "KKR",
+    "primaryColor": "#3A225D",
+    "secondaryColor": "#B3A123",
+    "homeVenueId": "ven_eden",
+    "aiStrategy": "BALANCED_SQUAD",
+    "titles": 3,
+    "brandValueCr": 810,
+    "expectedTarget": "WIN_TITLE"
+  },
+  {
+    "id": "team_dc",
+    "name": "Delhi Capitals",
+    "shortName": "DC",
+    "primaryColor": "#0078BC",
+    "secondaryColor": "#EF1B23",
+    "homeVenueId": "ven_kotla",
+    "aiStrategy": "YOUTH_FOCUS",
+    "titles": 0,
+    "brandValueCr": 680,
+    "expectedTarget": "MAKE_PLAYOFFS"
+  },
+  {
+    "id": "team_pbks",
+    "name": "Punjab Kings",
+    "shortName": "PBKS",
+    "primaryColor": "#ED1B24",
+    "secondaryColor": "#DCDDDF",
+    "homeVenueId": "ven_mullanpur",
+    "aiStrategy": "VALUE_HUNTER",
+    "titles": 0,
+    "brandValueCr": 620,
+    "expectedTarget": "MID_TABLE"
+  },
+  {
+    "id": "team_rr",
+    "name": "Rajasthan Royals",
+    "shortName": "RR",
+    "primaryColor": "#EA1A85",
+    "secondaryColor": "#254AA5",
+    "homeVenueId": "ven_sms",
+    "aiStrategy": "YOUTH_FOCUS",
+    "titles": 1,
+    "brandValueCr": 710,
+    "expectedTarget": "MAKE_PLAYOFFS"
+  },
+  {
+    "id": "team_srh",
+    "name": "Sunrisers Hyderabad",
+    "shortName": "SRH",
+    "primaryColor": "#FF822A",
+    "secondaryColor": "#000000",
+    "homeVenueId": "ven_uppal",
+    "aiStrategy": "BOWLING_HEAVY",
+    "titles": 1,
+    "brandValueCr": 730,
+    "expectedTarget": "MAKE_PLAYOFFS"
+  },
+  {
+    "id": "team_gt",
+    "name": "Gujarat Titans",
+    "shortName": "GT",
+    "primaryColor": "#1B2133",
+    "secondaryColor": "#B69156",
+    "homeVenueId": "ven_narendramodi",
+    "aiStrategy": "BALANCED_SQUAD",
+    "titles": 1,
+    "brandValueCr": 760,
+    "expectedTarget": "MAKE_PLAYOFFS"
+  },
+  {
+    "id": "team_lsg",
+    "name": "Lucknow Super Giants",
+    "shortName": "LSG",
+    "primaryColor": "#0057E2",
+    "secondaryColor": "#F27022",
+    "homeVenueId": "ven_ekana",
+    "aiStrategy": "BOWLING_HEAVY",
+    "titles": 0,
+    "brandValueCr": 690,
+    "expectedTarget": "MAKE_PLAYOFFS"
+  }
+]
