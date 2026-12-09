@@ -37,6 +37,151 @@ export interface BattingAttributes {
   temperament: number;   // 1-99 (innings building & patience)
 }
 
+/** Raw career batting split against one bowler type (pace or spin). */
+export interface BattingSplit {
+  matches: number;
+  innings: number;
+  runs: number;
+  ballsFaced: number;
+  dismissals: number;
+  fours: number;
+  sixes: number;
+  dotBalls: number;
+}
+
+/** In-game accrual against one bowler type (added on top of the imported career split). */
+export interface LiveBattingSplit {
+  runs: number;
+  balls: number;
+  dismissals: number;
+  fours: number;
+  sixes: number;
+  dots: number;
+}
+
+/** The five batting ratings that are derived from stats (running has no stat source). */
+export interface StatDerivedBatting {
+  vsPace: number;
+  vsSpin: number;
+  power: number;
+  timing: number;
+  temperament: number;
+}
+
+/**
+ * Stat-driven batting profile. Imported career splits + live in-game accrual are the single
+ * source of truth for batting; ratings and the match engine are both derived from it.
+ */
+export interface BattingStatProfile {
+  pace: BattingSplit;
+  spin: BattingSplit;
+  live: { pace: LiveBattingSplit; spin: LiveBattingSplit };
+  /** Ratings as last derived from stats; (current rating - base) = training/ageing offset. */
+  base: StatDerivedBatting;
+}
+
+/** Per-ball rates relative to the league baseline for that bowler type (1.0 = league average). */
+export interface MatchupRel {
+  wicketRel: number; // >1 = gets out more often than average
+  fourRel: number;
+  sixRel: number;
+  rotRel: number;    // singles/twos/threes share (non-dot, non-boundary)
+  ballsSample: number; // effective sample size (balls) behind these numbers
+}
+
+export interface StatMatchup {
+  pace: MatchupRel;
+  spin: MatchupRel;
+}
+
+/** Bowling phase. */
+export type BowlPhase = 'powerplay' | 'middleOvers' | 'deathOvers';
+
+/** Raw career bowling split for one match phase. */
+export interface BowlingSplit {
+  matches: number;
+  innings: number;
+  overs: number;
+  balls: number;
+  maidens: number;
+  runsConceded: number;
+  wickets: number;
+  dotBalls: number;
+  foursConceded: number;
+  sixesConceded: number;
+  wides: number;
+  noBalls: number;
+}
+
+/** In-game accrual for one match phase (added on top of the imported career split). */
+export interface LiveBowlingSplit {
+  balls: number;
+  runsConceded: number;
+  wickets: number;
+  dots: number;
+  foursConceded: number;
+  sixesConceded: number;
+  wides: number;
+  noBalls: number;
+}
+
+/** Stat-derived bowling ratings. */
+export interface StatDerivedBowling {
+  speed: number;
+  swing: number;
+  seam: number;
+  spin: number;
+  accuracy: number;
+  variations: number;
+  deathSkill: number;
+}
+
+/** Stat-driven bowling profile: career splits by phase + live accrual. */
+export interface BowlingStatProfile {
+  powerplay: BowlingSplit;
+  middleOvers: BowlingSplit;
+  deathOvers: BowlingSplit;
+  live: { powerplay: LiveBowlingSplit; middleOvers: LiveBowlingSplit; deathOvers: LiveBowlingSplit };
+  base: StatDerivedBowling;
+}
+
+/** Per-ball rates for a bowler relative to league baseline for a phase (1.0 = league average). */
+export interface BowlingMatchupRel {
+  wicketRel: number; // >1 = takes wickets more often than average
+  economyRel: number; // >1 = concedes more runs per over than average
+  dotRel: number;    // >1 = more dot balls than average
+  boundaryRel: number; // >1 = more boundaries conceded than average
+  ballsSample: number;
+}
+
+/** Stat-driven bowling matchup by phase. */
+export interface StatBowlingMatchup {
+  powerplay: BowlingMatchupRel;
+  middleOvers: BowlingMatchupRel;
+  deathOvers: BowlingMatchupRel;
+}
+
+/** Grooming state for uncapped/prospect players. */
+export interface GroomingState {
+  stage: 'PROSPECT' | 'DEVELOPING' | 'BREAKOUT' | 'STAR' | 'RELEASED';
+  seasonsTracked: number;
+  ballsFaced: number;          // total balls faced as batter (pace + spin)
+  ballsBowled: number;         // total balls bowled
+  matchesPlayed: number;
+  paceBallsFaced: number;
+  spinBallsFaced: number;
+  ppBallsBowled: number;       // powerplay balls bowled
+  midBallsBowled: number;      // middle overs balls bowled
+  deathBallsBowled: number;    // death overs balls bowled
+  clutchBalls: number;         // balls in high-pressure situations (death + close chase)
+  potentialRealized: number;   // 0-100, how much of hidden.potential has been reached
+  lastGrowthDay: number;       // day of last growth tick
+  growthHistory: number[];     // per-season OVR deltas
+  trainingFocusHistory: TrainingFocus[]; // recent training focuses
+  ceilingReached: boolean;     // true when current OVR >= potential ceiling
+  promotedToStarDay?: number;  // day the player was promoted to STAR stage
+}
+
 export interface BowlingAttributes {
   speed: number;         // 1-99 (raw pace / air speed)
   swing: number;         // 1-99 (new ball movement)
@@ -106,6 +251,9 @@ export interface PlayerSeasonStats {
   maidens: number;
   bestBowlingWickets: number;
   bestBowlingRuns: number;
+  fourWickets?: number;
+  fiveWickets?: number;
+  bowlingInnings?: number;
   catches: number;
   stumpings: number;
   runOuts: number;
@@ -150,6 +298,15 @@ export interface Player {
 
   seasonStats: PlayerSeasonStats;
   careerStats: PlayerCareerStats;
+  /** Present for players with real pace/spin batting splits; absent for generated youth/regens. */
+  battingProfile?: BattingStatProfile;
+  statMatchup?: StatMatchup;
+  /** Present for bowlers with real bowling splits; absent for non-bowlers/generated youth. */
+  bowlingProfile?: BowlingStatProfile;
+  statBowlingMatchup?: StatBowlingMatchup;
+  /** Grooming state for uncapped/prospect players (tracked across seasons). */
+  grooming?: GroomingState;
+  trainingDeltas?: Record<string, number>;
   isRetired?: boolean;
   regensFrom?: string;
 }
@@ -168,6 +325,15 @@ export interface Venue {
   boundarySizeMeters: number; // 58 - 75
   dewFactor: number;      // 0 - 1 probability of heavy dew in 2nd innings
   parScore: number;       // ~160 - 205
+  /** Typical match-night weather for this ground. Optional: sensible defaults are derived when absent. */
+  climate?: VenueClimate;
+}
+
+export interface VenueClimate {
+  humidity: number;  // 0-1 typical humidity on match night
+  heat: number;      // 0-1 (0 = mild ~24C, 1 = scorching ~40C)
+  cloud: number;     // 0-1 typical cloud cover
+  rainRisk: number;  // 0-1 relative chance of rain interruptions
 }
 
 export type StaffRole = 'HEAD_COACH' | 'BATTING_COACH' | 'BOWLING_COACH' | 'FIELDING_COACH' | 'FITNESS_COACH' | 'ANALYST';
@@ -222,7 +388,19 @@ export interface TeamTactics {
   };
 }
 
-export type TrainingFocus = 'NONE' | 'BATTING_PACE' | 'BATTING_SPIN' | 'POWER_HITTING' | 'BOWLING_ACCURACY' | 'DEATH_BOWLING' | 'FIELDING' | 'FITNESS' | 'REST';
+export type TrainingFocus =
+  | 'NONE'
+  | 'BATTING_PACE'
+  | 'BATTING_SPIN'
+  | 'POWER_HITTING'
+  | 'BOWLING_ACCURACY'
+  | 'BOWLING_PACE_SEAM'
+  | 'BOWLING_SPIN_VARIATIONS'
+  | 'BOWLING_ALL_ROUND'
+  | 'DEATH_BOWLING'
+  | 'FIELDING'
+  | 'FITNESS'
+  | 'REST';
 export type TrainingIntensity = 'LIGHT' | 'NORMAL' | 'HEAVY';
 
 export interface PlayerTrainingPlan {
@@ -337,7 +515,58 @@ export interface BallEvent {
   drsOverturned?: boolean;
   commentary: string;
   wagonWheel?: WagonWheelPoint;
+  /** What the bowler tried to bowl. */
+  delivery?: DeliveryType;
+  /** Shot played (when the ball was played). */
+  shot?: ShotType;
+  /** Release speed in km/h. */
+  speedKph?: number;
+  /** How a catch dismissal was taken (or how a dropped chance would have been). */
+  caughtKind?: CaughtKind;
+  /** A catchable chance was put down. */
+  dropped?: boolean;
+  /** Extra runs from overthrows (already included in runsBatter). */
+  overthrows?: number;
+  /** Field setting on this ball. */
+  field?: FieldPreset;
+  /** Model estimate (0-100) that the team batting FIRST wins, after this ball. */
+  wp?: number;
+  /** Milestone / flavour tag shown in the feed (e.g. "FIFTY", "DEW", "HAT-TRICK"). */
+  note?: string;
+  /** Super over round (1-based) for innings 3 & 4. */
+  soRound?: number;
 }
+
+export type DeliveryType =
+  | 'YORKER'
+  | 'WIDE_YORKER'
+  | 'FULL'
+  | 'GOOD_LENGTH'
+  | 'SHORT'
+  | 'SLOWER'
+  | 'FLIGHTED'
+  | 'STOCK_SPIN'
+  | 'QUICKER'
+  | 'VARIATION';
+
+export type ShotType =
+  | 'DEFENCE'
+  | 'LEAVE'
+  | 'DRIVE'
+  | 'LOFTED_DRIVE'
+  | 'CUT'
+  | 'UPPERCUT'
+  | 'PULL'
+  | 'HOOK'
+  | 'SWEEP'
+  | 'REVERSE_SWEEP'
+  | 'FLICK'
+  | 'GLANCE'
+  | 'SLOG'
+  | 'SCOOP'
+  | 'EDGE';
+
+export type CaughtKind = 'BEHIND' | 'SLIP' | 'RING' | 'DEEP' | 'BOWLER';
 
 export interface BatterInnings {
   playerId: string;
@@ -396,6 +625,10 @@ export interface InningsScorecard {
   impactPlayerReplacedId?: string;
   dewActive: boolean;
   targetRuns?: number; // if 2nd innings (including DLS adjusted)
+  /** Overs this innings was finally scheduled for (20 unless rain reduced it). */
+  scheduledOvers?: number;
+  /** Peak dew level seen during the innings (0-1). */
+  dewPeak?: number;
 }
 
 export interface MatchResult {
@@ -417,6 +650,125 @@ export interface MatchResult {
   manOfTheMatchId: string;
   playerRatings: Record<string, number>; // 1.0 - 10.0
   balls: BallEvent[];
+  /** Conditions the match was played in (absent on results from older saves). */
+  conditions?: MatchConditionsSummary;
+  /** Rain interruptions that altered the match. */
+  interruptions?: RainInterruption[];
+  /** Present when a revised (DLS-style) target or par score decided the result. */
+  dls?: DlsSummary;
+  /** Narrative report: headline, turning point and notes. */
+  report?: MatchReport;
+  /** True when no result was possible (league only). */
+  abandoned?: boolean;
+  /** How many super-over rounds were needed (0/undefined = none). */
+  superOverRounds?: number;
+  superOverText?: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Match conditions: pitch, weather, dew, rain
+// ---------------------------------------------------------------------------
+
+/** The strip prepared for one particular match. All values 0-1 except wearRate. */
+export interface PitchProfile {
+  hardness: number;  // bounce & carry
+  grass: number;     // green cover: seam & early swing
+  dryness: number;   // turn & crumble
+  pace: number;      // how quickly the ball comes onto the bat / outfield speed
+  evenness: number;  // consistency of bounce
+  wearRate: number;  // 0.6 - 1.6 multiplier on how fast it deteriorates
+  baseWear: number;  // wear already on the strip before the toss
+}
+
+export interface WeatherConditions {
+  temperatureC: number;
+  humidity: number;   // 0-1
+  cloudCover: number; // 0-1
+}
+
+export interface DewProfile {
+  intensity: number; // 0 = no dew, 1 = soaking
+  onsetOver: number; // over of the 2nd innings by which dew starts to build
+}
+
+export type RainKind = 'PRE_MATCH' | 'FIRST_INNINGS' | 'INNINGS_BREAK' | 'SECOND_INNINGS' | 'WASHOUT';
+
+export interface RainEvent {
+  kind: RainKind;
+  /** Over (0-indexed, within the affected innings) at which play stops. */
+  atOver: number;
+  /** Overs removed from that innings' allocation. */
+  oversLost: number;
+}
+
+/** The curator's report: what the manager is told (noisy - not the hidden truth). */
+export interface PitchReport {
+  headline: string;
+  pace: number;     // 0-100 assistance for fast bowlers
+  swing: number;    // 0-100 early movement
+  spin: number;     // 0-100 turn
+  batting: number;  // 0-100 how good for batting
+  bounce: number;   // 0-100
+  dewExpectation: 'NONE' | 'LIGHT' | 'HEAVY';
+  weatherText: string;
+  rainChance: number; // 0-100
+  expectedPar: number;
+  tossAdvice: 'BAT_FIRST' | 'BOWL_FIRST' | 'NO_EDGE';
+  notes: string[];
+}
+
+export interface MatchConditions {
+  pitch: PitchProfile;        // true strip (hidden from the report)
+  baseline: PitchProfile;     // the venue's typical strip
+  weather: WeatherConditions;
+  dew: DewProfile;
+  rain: RainEvent | null;
+  report: PitchReport;
+  /** Reference values the live model is centred on (so the venue's tendencies are preserved). */
+  ref: { swing: number; seam: number; bounce: number; turn: number; pace: number };
+  venueMatchesPlayed: number;
+}
+
+/** Compact record of conditions stored on the finished result. */
+export interface MatchConditionsSummary {
+  pitchType: PitchType;
+  report: PitchReport;
+  weather: WeatherConditions;
+  dewIntensity: number;
+  dewOnsetOver: number;
+  /** Final pitch wear at the end of the match (0-1). */
+  endWear: number;
+  /** Why the toss decision was taken, in words. */
+  tossNote?: string;
+}
+
+export interface RainInterruption {
+  innings: 1 | 2;
+  kind: RainKind;
+  atOver: number;
+  oversBefore: number; // overs allocated before the break
+  oversAfter: number;  // overs allocated after
+  note: string;
+}
+
+export interface DlsSummary {
+  method: string;
+  /** Original target (team 1's score + 1) and the revised one. */
+  originalTarget: number;
+  revisedTarget: number;
+  /** Overs available to team 2 after the revision. */
+  team2Overs: number;
+  /** Team 1 and team 2 resource percentages used. */
+  team1Resources: number;
+  team2Resources: number;
+  /** Set when the chase was decided on par score at an abandonment. */
+  parScore?: number;
+}
+
+export interface MatchReport {
+  headline: string;
+  turningPoint?: { innings: 1 | 2; over: number; ball: number; text: string; swing: number };
+  notes: string[];
 }
 
 export interface Fixture {
@@ -574,4 +926,6 @@ export interface GameState {
   records: GameRecords;
   achievements: string[];
   tradeWindowOpen: boolean;
+  /** Season number for which AI trade offers have already been generated (prevents re-spamming). */
+  aiTradeOffersSeason: number;
 }

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, Bookmark, ArrowLeftRight, UserPlus, Radar, ArrowUpCircle } from 'lucide-react';
+import { Search, Bookmark, ArrowLeftRight, UserPlus, Radar, ArrowUpCircle, Mail, X, CheckCircle2 } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
 import { formatRole, getPlayerOverall } from '../../engine/playerUtils';
 
@@ -11,6 +11,7 @@ export const ScoutingTransfersScreen: React.FC = () => {
     scoutPlayerNow,
     toggleShortlist,
     proposeTrade,
+    respondToTradeOffer,
     signInjuryCover,
     setSelectedPlayerId,
   } = useGameStore();
@@ -33,6 +34,9 @@ export const ScoutingTransfersScreen: React.FC = () => {
     .slice(0, 60);
 
   const targetTeam = game.teams[targetTeamId] ?? otherTeams[0];
+  const incomingOffers = game.tradeProposals.filter(
+    (tr) => tr.toTeamId === game.userTeamId && tr.status === 'PENDING'
+  );
 
   return (
     <div className="space-y-5 animate-slide-up">
@@ -192,9 +196,66 @@ export const ScoutingTransfersScreen: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="grid gap-5 md:grid-cols-2">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400">Propose Player / Cash Trade</h3>
+        <>
+          {/* Incoming offers to the user */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 mb-5">
+            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">
+              Incoming Trade Offers
+            </h3>
+            {incomingOffers.length === 0 ? (
+              <p className="text-xs text-slate-500">No incoming trade offers.</p>
+            ) : (
+              <div className="space-y-2">
+                {incomingOffers.map((tr) => {
+                  const fromTeam = game.teams[tr.fromTeamId];
+                  const offeredP = tr.offeredPlayerIds.map((id) => game.players[id]).filter(Boolean);
+                  const requestedP = tr.requestedPlayerIds.map((id) => game.players[id]).filter(Boolean);
+                  return (
+                    <div key={tr.id} className="rounded-xl border border-slate-700 bg-slate-950/60 p-3 mb-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-white text-sm">
+                            {fromTeam?.shortName} ⇄ You
+                          </div>
+                          <div className="text-[10px] text-slate-400 mb-1">
+                            {offeredP.map((p) => `You offer: ${p.name} (OVR ${getPlayerOverall(p)})`).join(' • ')}
+                          </div>
+                          <div className="text-[10px] text-slate-400 mb-2">
+                            {requestedP.map((p) => `They want: ${p.name} (OVR ${getPlayerOverall(p)})`).join(' • ')}
+                          </div>
+                          {tr.cashAdjustmentCr !== 0 && (
+                            <div className="text-[10px] text-slate-400 mb-2">
+                              Cash:{' '}
+                              {tr.cashAdjustmentCr > 0 ? '+' : ''}₹{tr.cashAdjustmentCr.toFixed(1)} Cr{' '}
+                              {tr.cashAdjustmentCr > 0 ? 'from them' : 'from you'}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => respondToTradeOffer(tr.id, true)}
+                            className="rounded bg-emerald-500/20 px-3 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30"
+                          >
+                            <CheckCircle2 className="h-3 w-3 mr-1" /> Accept
+                          </button>
+                          <button
+                            onClick={() => respondToTradeOffer(tr.id, false)}
+                            className="rounded bg-rose-500/20 px-3 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-500/30 border border-rose-500/30"
+                          >
+                            <X className="h-3 w-3 mr-1" /> Reject
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-2">
+            <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400">Propose Player / Cash Trade</h3>
             <div>
               <label className="mb-1 block text-xs text-slate-400">Partner Franchise</label>
               <select
@@ -264,7 +325,12 @@ export const ScoutingTransfersScreen: React.FC = () => {
 
             <button
               disabled={!offeredId || !requestedId || !game.tradeWindowOpen}
-              onClick={() => proposeTrade(targetTeam.id, [offeredId], [requestedId], cashCr)}
+              onClick={() => {
+                proposeTrade(targetTeam.id, [offeredId], [requestedId], cashCr);
+                setOfferedId('');
+                setRequestedId('');
+                setCashCr(0);
+              }}
               className="w-full rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
             >
               Submit Trade Proposal
@@ -291,7 +357,63 @@ export const ScoutingTransfersScreen: React.FC = () => {
             )}
           </div>
         </div>
-      )}
+
+          {/* Incoming offers to the user */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">
+              Incoming Trade Offers
+            </h3>
+            {incomingOffers.length === 0 ? (
+              <p className="text-xs text-slate-500">No incoming trade offers.</p>
+            ) : (
+              <div className="space-y-2">
+                {incomingOffers.map((tr) => {
+                  const fromTeam = game.teams[tr.fromTeamId];
+                  const offeredP = tr.offeredPlayerIds.map((id) => game.players[id]).filter(Boolean);
+                  const requestedP = tr.requestedPlayerIds.map((id) => game.players[id]).filter(Boolean);
+                  return (
+                    <div key={tr.id} className="rounded-xl border border-slate-700 bg-slate-950/60 p-3 mb-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-white text-sm">
+                            {fromTeam?.shortName} ⇄ You
+                          </div>
+                          <div className="text-[10px] text-slate-400 mb-1">
+                            {offeredP.map((p) => `You offer: ${p.name} (OVR ${getPlayerOverall(p)})`).join(' • ')}
+                          </div>
+                          <div className="text-[10px] text-slate-400 mb-2">
+                            {requestedP.map((p) => `They want: ${p.name} (OVR ${getPlayerOverall(p)})`).join(' • ')}
+                          </div>
+                          {tr.cashAdjustmentCr !== 0 && (
+                            <div className="text-[10px] text-slate-400 mb-2">
+                              Cash:{' '}
+                              {tr.cashAdjustmentCr > 0 ? '+' : ''}₹{tr.cashAdjustmentCr.toFixed(1)} Cr{' '}
+                              {tr.cashAdjustmentCr > 0 ? 'from them' : 'from you'}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => respondToTradeOffer(tr.id, true)}
+                            className="rounded bg-emerald-500/20 px-3 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30"
+                          >
+                            <CheckCircle2 className="h-3 w-3 mr-1" /> Accept
+                          </button>
+                          <button
+                            onClick={() => respondToTradeOffer(tr.id, false)}
+                            className="rounded bg-rose-500/20 px-3 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-500/30 border border-rose-500/30"
+                          >
+                            <X className="h-3 w-3 mr-1" /> Reject
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>)}
     </div>
   );
 };

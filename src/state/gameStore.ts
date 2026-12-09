@@ -16,7 +16,7 @@ import {
   upgradeFacility,
 } from '../engine/seasonEngine';
 import { SeededRNG } from '../engine/rng';
-import { LiveMatchState, simulateMatch } from '../engine/matchEngine';
+import { LiveMatchState, simulateMatch, venueMatchesPlayed } from '../engine/matchEngine';
 import { autoPickPlayingXI } from '../data/dbLoader';
 import {
   fastForwardAuction,
@@ -29,6 +29,8 @@ import {
   userPassCurrentLot,
 } from '../engine/auctionEngine';
 import { evaluateAndSubmitTrade, signInjuryReplacement } from '../engine/scoutingEngine';
+import { respondToTradeOffer as engineRespondToTradeOffer } from '../engine/tradeEngine';
+import { autoAssignBenchTraining } from '../engine/trainingEngine';
 import { persistSaveSlot } from './saveDb';
 
 export type NavTab =
@@ -41,6 +43,7 @@ export type NavTab =
   | 'AUCTION'
   | 'SCOUTING'
   | 'FIXTURES'
+  | 'STATS'
   | 'FINANCES'
   | 'CLUB';
 
@@ -88,6 +91,7 @@ interface GameStore {
   setPlayingTimePromise: (playerId: string, promise: Player['playingTimePromise']) => void;
   updateUserTactics: (patch: Partial<TeamTactics>) => void;
   updateTrainingPlan: (playerId: string, patch: Partial<PlayerTrainingPlan>) => void;
+  autoTrainBench: () => void;
   upgradeStaffMember: (staffId: string) => void;
   upgradeScout: (scoutId: string) => void;
   scoutPlayerNow: (playerId: string) => void;
@@ -109,6 +113,7 @@ interface GameStore {
     requestedIds: string[],
     cashCr: number
   ) => { accepted: boolean; reason: string };
+  respondToTradeOffer: (proposalId: string, accept: boolean) => { ok: boolean; reason: string };
   signInjuryCover: (playerId: string) => { ok: boolean; error?: string };
 
   answerPressConference: (msgId: string, optionId: string) => void;
@@ -116,6 +121,8 @@ interface GameStore {
   upgradeTeamFacility: (facility: keyof Team['facilities']) => void;
   switchUserClub: (newTeamId: string) => void;
   applyCustomPlayerToGame: (player: Player) => void;
+  /** Add a brand-new custom player to the live game database (and optionally the user's squad). */
+  addCustomPlayerToGame: (player: Player, options?: { addToUserSquad?: boolean }) => void;
 }
 
 function mutateGame(
@@ -299,6 +306,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       venue,
       players: draft.players,
       rng,
+      venueMatchesPlayed: venueMatchesPlayed(draft.fixtures, fix.venueId),
     });
     applyMatchResultToState(draft, fix, res, rng);
     advanceSingleDay(draft, true);
@@ -509,6 +517,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
   },
 
+  autoTrainBench: () => {
+    const current = get().game;
+    if (!current) return;
+    const draft = structuredClone(current);
+    const t = draft.teams[draft.userTeamId];
+    const count = autoAssignBenchTraining(t, draft.players);
+    set({
+      game: draft,
+      toast: `Coaches assigned overall training plans to ${count} bench player(s).`,
+    });
+    persistSaveSlot(draft).catch(() => {});
+  },
+
   upgradeStaffMember: (staffId) => {
     const current = get().game;
     if (!current) return;
@@ -670,6 +691,32 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return { accepted: res.accepted, reason: res.reason };
   },
 
+  respondToTradeOffer: (proposalId, accept) => {
+    const current = get().game;
+    if (!current) return { ok: false, reason: 'No active game' };
+    const draft = structuredClone(current);
+    const res = engineRespondToTradeOffer(draft, proposalId, accept);
+    set({ game: draft, toast: res.reason });
+    if (res.ok && accept && res.proposal) {
+      const p = res.proposal;
+      const toTeam = draft.teams[p.toTeamId];
+      const fromTeam = draft.teams[p.fromTeamId];
+      const involvedUser = p.toTeamId === draft.userTeamId || p.fromTeamId === draft.userTeamId;
+      if (involvedUser) {
+        draft.inbox.unshift({
+          id: `msg_trade_res_${p.id}`,
+          day: draft.clock.day,
+          seasonNumber: draft.clock.seasonNumber,
+          category: 'TRANSFER',
+          title: accept ? 'Trade Accepted' : 'Trade Rejected',
+          body: `${accept ? 'Your trade with' : 'Trade rejected by'} ${accept ? (p.toTeamId === draft.userTeamId ? fromTeam?.shortName : toTeam?.shortName) : (p.toTeamId === draft.userTeamId ? fromTeam?.shortName : toTeam?.shortName)}.`,
+          isRead: false,
+        });
+      }
+    }
+    return { ok: res.ok, reason: res.reason };
+  },
+
   signInjuryCover: (playerId) => {
     const current = get().game;
     if (!current) return { ok: false, error: 'No active game' };
@@ -737,6 +784,33 @@ export const useGameStore = create<GameStore>((set, get) => ({
           fielding: { ...draft.players[player.id].fielding, catching: player.fielding.catching },
           physical: { ...draft.players[player.id].physical, fitness: player.physical.fitness },
         };
+      }
+    });
+  },
+
+  addCustomPlayerToGame: (player, options = {}) => {
+    mutateGame(get, set, (draft) => {
+      if (draft.players[player.id]) {
+        set({ toast: `A player with id ${player.id} already exists.` });
+        return;
+      }
+      draft.players[player.id] = player;
+      if (options.addToUserSquad) {
+        const team = draft.teams[draft.userTeamId];
+        if (team && team.squadIds.length < 25 && !team.squadIds.includes(player.id)) {
+          team.squadIds.push(player.id);
+          set({
+            toast: `${player.name} added to your squad and database.`,
+          });
+        } else if (team) {
+          set({
+            toast: `${player.name} added to the database (squad full — sign them via Auction/Transfers).`,
+          });
+        } else {
+          set({ toast: `${player.name} added to the player database.` });
+        }
+      } else {
+        set({ toast: `${player.name} added to the player database (free agent).` });
       }
     });
   },

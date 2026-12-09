@@ -1,6 +1,6 @@
 import { AuctionState, GameState, Player, Team } from './types';
 import { SeededRNG } from './rng';
-import { getPlayerOverall } from './playerUtils';
+import { getPlayerOverall, isBowlerOption } from './playerUtils';
 import { autoPickPlayingXI } from '../data/dbLoader';
 import { gameEvents } from './eventBus';
 
@@ -39,14 +39,14 @@ export function canTeamBid(team: Team, player: Player, nextBidCr: number, player
   return team.finances.purseRemainingCr - nextBidCr >= reserveNeeded;
 }
 
-export function buildAiAuctionTargetPlans(state: GameState): Record<string, string[]> {
+export function buildAiAuctionTargetPlans(state: GameState, includeUser = false): Record<string, string[]> {
   const plans: Record<string, string[]> = {};
   const queuePlayers = state.auction.playerQueue
     .map((id) => state.players[id])
     .filter(Boolean);
 
   for (const team of Object.values(state.teams)) {
-    if (team.id === state.userTeamId) continue;
+    if (!includeUser && team.id === state.userTeamId) continue;
 
     const squad = team.squadIds.map((id) => state.players[id]).filter(Boolean);
     const overseasCount = squad.filter((p) => p.isOverseas).length;
@@ -118,33 +118,57 @@ export function evaluatePlayerAuctionValue(
     mult *= 1.2;
   }
 
-  // Positional need
+  // Positional need & squad-hole aggression
   const squad = team.squadIds.map((id) => players[id]).filter(Boolean);
   const sameRoleCount = squad.filter((p) => p.role === player.role).length;
-  if (sameRoleCount === 0) mult *= 1.22;
-  else if (sameRoleCount >= 3) mult *= 0.65;
+  const wkCount = squad.filter((p) => p.role === 'WICKETKEEPER').length;
+  const bowlerCount = squad.filter(isBowlerOption).length;
+
+  if (player.role === 'WICKETKEEPER' && wkCount === 0 && ovr >= 68) {
+    mult *= 1.48;
+  } else if (isBowlerOption(player) && bowlerCount < 5 && ovr >= 68) {
+    mult *= 1.38;
+  } else if (sameRoleCount === 0) {
+    mult *= 1.30;
+  } else if (sameRoleCount === 1 && ovr >= 74) {
+    mult *= 1.12;
+  } else if (sameRoleCount >= 3) {
+    mult *= 0.62;
+  }
+
+  // Scarcity boost when few quality players of this role remain in queue
+  if (auction && ovr >= 74) {
+    const qualityLeft = auction.playerQueue
+      .map((id) => players[id])
+      .filter((p) => p && p.role === player.role && getPlayerOverall(p) >= 74).length;
+    if (qualityLeft <= 3 && sameRoleCount < 2) {
+      mult *= 1.18;
+    }
+  }
 
   // Target-list awareness across entire auction queue
   const targets = auction?.teamTargets?.[team.id];
   if (targets && targets.length > 0 && auction) {
     if (targets.includes(player.id)) {
-      mult *= 1.22; // High conviction on planned target
+      mult *= 1.28; // High conviction on planned target
     } else {
       const remainingTargets = targets.filter((tid) => auction.playerQueue.includes(tid)).length;
-      if (remainingTargets >= 2) {
-        mult *= 0.68; // Save purse for upcoming planned targets
+      if (remainingTargets >= 3 && squad.length >= 10) {
+        mult *= 0.72; // Save purse for upcoming planned targets
       }
     }
   }
 
-  // Purse comfort
-  const purseFactor = Math.min(1.3, Math.max(0.55, team.finances.purseRemainingCr / 70));
+  // Budget-per-remaining-slot comfort so teams spend purse competitively instead of hoarding
+  const slotsRemaining = Math.max(1, MIN_SQUAD_SIZE - squad.length);
+  const pursePerSlot = team.finances.purseRemainingCr / slotsRemaining;
+  const purseFactor = Math.min(1.55, Math.max(0.55, pursePerSlot / 4.2));
   mult *= purseFactor;
 
   // Organic bidding-war noise
-  mult *= rng.float(0.84, 1.18);
+  mult *= rng.float(0.88, 1.20);
 
-  return Number(Math.max(player.basePriceCr, Math.min(24.0, baseValue * mult)).toFixed(2));
+  return Number(Math.max(player.basePriceCr, Math.min(25.0, baseValue * mult)).toFixed(2));
 }
 
 export function prepareRetentionPhase(state: GameState, type: 'MEGA' | 'MINI'): void {
@@ -323,7 +347,11 @@ export function placeAuctionBid(state: GameState, teamId: string): boolean {
   return true;
 }
 
-export function stepAiAuctionTick(state: GameState, rng: SeededRNG): 'BID' | 'SOLD' | 'UNSOLD' | 'WAITING' {
+export function stepAiAuctionTick(
+  state: GameState,
+  rng: SeededRNG,
+  autoBidUser = false
+): 'BID' | 'SOLD' | 'UNSOLD' | 'WAITING' {
   const auction = state.auction;
   if (!auction.currentPlayerId || !auction.isActive) return 'WAITING';
   const player = state.players[auction.currentPlayerId];
@@ -334,10 +362,10 @@ export function stepAiAuctionTick(state: GameState, rng: SeededRNG): 'BID' | 'SO
       ? player.basePriceCr
       : Number((auction.currentBidCr + getBidIncrement(auction.currentBidCr)).toFixed(2));
 
-  // Eligible AI teams
+  // Eligible bidding teams
   const aiTeams = Object.values(state.teams).filter(
     (t) =>
-      t.id !== state.userTeamId &&
+      (autoBidUser || t.id !== state.userTeamId) &&
       t.id !== auction.highestBidderTeamId &&
       !auction.passedTeamIds.includes(t.id) &&
       canTeamBid(t, player, nextAmount, state.players)
@@ -452,14 +480,20 @@ export function resolveCurrentAuctionLot(state: GameState): 'SOLD' | 'UNSOLD' {
 
 export function fastForwardAuction(state: GameState, rng: SeededRNG): void {
   let safety = 0;
+  let userPlanBuilt = false;
   while (state.auction.isActive && state.auction.phase !== 'COMPLETED' && safety < 5000) {
     safety++;
     if (state.auction.phase === 'RETENTION') {
       finalizeRetentionsAndStartAuction(state, rng);
+      state.auction.teamTargets = buildAiAuctionTargetPlans(state, true);
+      userPlanBuilt = true;
       continue;
     }
-    userPassCurrentLot(state);
-    const res = stepAiAuctionTick(state, rng);
+    if (!userPlanBuilt) {
+      state.auction.teamTargets = buildAiAuctionTargetPlans(state, true);
+      userPlanBuilt = true;
+    }
+    const res = stepAiAuctionTick(state, rng, true);
     if (res === 'WAITING') {
       resolveCurrentAuctionLot(state);
     }
@@ -480,9 +514,44 @@ export function completeAuction(state: GameState): void {
   for (const team of Object.values(state.teams)) {
     while (team.squadIds.length < MIN_SQUAD_SIZE) {
       const overseasCount = team.squadIds.filter((id) => state.players[id]?.isOverseas).length;
+      const bowlerCount = team.squadIds.filter((id) => state.players[id] && isBowlerOption(state.players[id])).length;
+      const wkCount = team.squadIds.filter((id) => state.players[id]?.role === 'WICKETKEEPER').length;
+      const needBowler = bowlerCount < 6;
+      const needWk = wkCount < 1;
+      let candidateIdx = freePlayers.findIndex(
+        (p) =>
+          p.contract.teamId === null &&
+          (!p.isOverseas || overseasCount < MAX_OVERSEAS) &&
+          team.finances.purseRemainingCr >= p.basePriceCr &&
+          (!needWk || p.role === 'WICKETKEEPER') &&
+          (!needBowler || isBowlerOption(p))
+      );
+      if (candidateIdx === -1) {
+        candidateIdx = freePlayers.findIndex(
+          (p) =>
+            p.contract.teamId === null &&
+            (!p.isOverseas || overseasCount < MAX_OVERSEAS) &&
+            team.finances.purseRemainingCr >= p.basePriceCr
+        );
+      }
+      if (candidateIdx === -1) break;
+      const p = freePlayers.splice(candidateIdx, 1)[0];
+      p.contract = { teamId: team.id, salaryCr: p.basePriceCr, yearsRemaining: 1 };
+      team.squadIds.push(p.id);
+      team.finances.playerWagesCr = Number((team.finances.playerWagesCr + p.basePriceCr).toFixed(2));
+      team.finances.purseRemainingCr = Number((team.finances.salaryCapCr - team.finances.playerWagesCr).toFixed(2));
+    }
+
+    // Guarantee at least 6 bowling options in every squad (if space remains)
+    while (
+      team.squadIds.length < MAX_SQUAD_SIZE &&
+      team.squadIds.filter((id) => state.players[id] && isBowlerOption(state.players[id])).length < 6
+    ) {
+      const overseasCount = team.squadIds.filter((id) => state.players[id]?.isOverseas).length;
       const candidateIdx = freePlayers.findIndex(
         (p) =>
           p.contract.teamId === null &&
+          isBowlerOption(p) &&
           (!p.isOverseas || overseasCount < MAX_OVERSEAS) &&
           team.finances.purseRemainingCr >= p.basePriceCr
       );

@@ -3,17 +3,23 @@ import venuesRaw from './venues.json';
 import squads2027Raw from './ipl2027_squads.json';
 import auctionPool2027Raw from './ipl2027_auction_pool.json';
 import ratings2027Raw from './ipl2027_ratings.json';
+import batStats2027Raw from './ipl2027_vs_pace_spin_stats.json';
+import bowlStats2027Raw from './ipl2027_bowling_stats.json';
 import { generatePlayer, generateTeamScouts, generateTeamStaff } from './playerGenerator';
 import { SeededRNG } from '../engine/rng';
 import {
   BattingHand,
   BowlingStyle,
+  GameClock,
   Player,
   PlayerRole,
   Team,
   Venue,
 } from '../engine/types';
-import { createEmptySeasonStats, getPlayerOverall } from '../engine/playerUtils';
+import { createEmptySeasonStats, getPlayerOverall, isBowlerOption } from '../engine/playerUtils';
+import { deriveCareerStatsFromAttributes, syncPlayerRatingsFromCareerStats } from '../engine/statsRatingEngine';
+import { attachBattingProfile, RawStatsEntry } from '../engine/battingStats';
+import { attachBowlingProfile, RawBowlingStatsEntry } from '../engine/bowlingStats';
 
 export interface DatabasePack {
   version: number;
@@ -70,6 +76,7 @@ export type FixedRatingEntry = {
   fielding?: { catching: number };
   physical?: { fitness: number };
   fatigue?: number;
+  careerStats?: Player['careerStats'];
 };
 
 export const CUSTOM_RATINGS_STORAGE_KEY = 'ipl_custom_player_ratings_v1';
@@ -111,6 +118,22 @@ for (const r of ratings2027Raw.players as FixedRatingEntry[]) {
     RATINGS_BY_KEY.set(r.key, r);
     RATINGS_BY_NAME.set(r.name, r);
   }
+}
+
+// Real career batting splits vs pace / vs spin: the source of truth for batting.
+const BAT_STATS_BY_KEY = new Map<string, RawStatsEntry>();
+const BAT_STATS_BY_NAME = new Map<string, RawStatsEntry>();
+for (const r of batStats2027Raw.players as unknown as RawStatsEntry[]) {
+  BAT_STATS_BY_KEY.set(r.key, r);
+  BAT_STATS_BY_NAME.set(r.name, r);
+}
+
+// Real career bowling splits by phase: the source of truth for bowling.
+const BOWL_STATS_BY_KEY = new Map<string, RawBowlingStatsEntry>();
+const BOWL_STATS_BY_NAME = new Map<string, RawBowlingStatsEntry>();
+for (const r of bowlStats2027Raw.players as unknown as RawBowlingStatsEntry[]) {
+  BOWL_STATS_BY_KEY.set(r.key, r);
+  BOWL_STATS_BY_NAME.set(r.name, r);
 }
 
 function buildRealPlayer(
@@ -173,6 +196,59 @@ function buildRealPlayer(
     if (fixed.fielding) template.fielding.catching = fixed.fielding.catching;
     if (fixed.physical) template.physical.fitness = fixed.physical.fitness;
     if (fixed.fatigue !== undefined) template.fatigue = fixed.fatigue;
+    if (fixed.careerStats) template.careerStats = { ...template.careerStats, ...fixed.careerStats };
+  }
+
+  const hasCustomOverride = Boolean(customMap[lookupKey] ?? customMap[spec.name]);
+
+  const rawBatStats = BAT_STATS_BY_KEY.get(lookupKey) ?? BAT_STATS_BY_NAME.get(spec.name);
+
+  if (fixed?.careerStats) {
+    // Custom career stats edited via "strangeboots" drive both stats & ratings
+    syncPlayerRatingsFromCareerStats(template);
+  } else if (rawBatStats) {
+    // Stats-first: batting ratings + engine matchup come from the real pace/spin splits.
+    // A hand edit from the database editor is kept as an offset on top of the stat-derived base.
+    attachBattingProfile(template, rawBatStats, hasCustomOverride);
+  } else {
+    // No real stats (generated youth / unknown names): legacy attribute-based fallback.
+    if (template.careerStats.matches === 0) {
+      template.careerStats = deriveCareerStatsFromAttributes(template, rng);
+    }
+    if (!hasCustomOverride) {
+      syncPlayerRatingsFromCareerStats(template);
+    }
+  }
+
+  // Bowling stats-first: real phase splits drive bowling ratings + match engine.
+  const isBowler = isBowlerOption(template);
+  const rawBowlStats = isBowler ? (BOWL_STATS_BY_KEY.get(lookupKey) ?? BOWL_STATS_BY_NAME.get(spec.name)) : undefined;
+  if (rawBowlStats) {
+    attachBowlingProfile(template, rawBowlStats, hasCustomOverride);
+  } else if (isBowler && !rawBatStats && !hasCustomOverride) {
+    // Bowler without real splits: legacy attribute-based fallback already applied via syncPlayerRatingsFromCareerStats.
+  }
+
+  // Grooming state for uncapped / prospect players.
+  if (template.isUncapped && !template.grooming) {
+    template.grooming = {
+      stage: template.careerStats.matches > 20 ? 'DEVELOPING' : 'PROSPECT',
+      seasonsTracked: 0,
+      ballsFaced: 0,
+      ballsBowled: 0,
+      matchesPlayed: 0,
+      paceBallsFaced: 0,
+      spinBallsFaced: 0,
+      ppBallsBowled: 0,
+      midBallsBowled: 0,
+      deathBallsBowled: 0,
+      clutchBalls: 0,
+      potentialRealized: 0,
+      lastGrowthDay: 0,
+      growthHistory: [],
+      trainingFocusHistory: [],
+      ceilingReached: false,
+    };
   }
 
   return template;
@@ -210,33 +286,17 @@ export function autoPickPlayingXI(team: Team, players: Record<string, Player>): 
   const wk = available.find((p) => p.role === 'WICKETKEEPER' && canPick(p));
   addPlayer(wk);
 
-  // 2. Ensure at least 2 Openers/Top Order
+  // 2. Ensure at least 5 bowling options before filling specialist batters
+  const bowlers = available.filter(isBowlerOption);
+  for (const b of bowlers) {
+    if (picked.filter(isBowlerOption).length >= 5) break;
+    addPlayer(b);
+  }
+
+  // 3. Ensure at least 2 Openers/Top Order
   for (const p of available.filter((x) => x.role === 'OPENER' || x.role === 'TOP_ORDER')) {
     if (picked.filter((x) => x.role === 'OPENER' || x.role === 'TOP_ORDER').length >= 3) break;
     addPlayer(p);
-  }
-
-  // 3. Ensure at least 4 Bowlers
-  const bowlers = available.filter(
-    (x) =>
-      x.role === 'PACE_BOWLER' ||
-      x.role === 'SPIN_BOWLER' ||
-      x.role === 'ALL_ROUNDER_PACE' ||
-      x.role === 'ALL_ROUNDER_SPIN'
-  );
-  for (const b of bowlers) {
-    if (
-      picked.filter(
-        (x) =>
-          x.role === 'PACE_BOWLER' ||
-          x.role === 'SPIN_BOWLER' ||
-          x.role === 'ALL_ROUNDER_PACE' ||
-          x.role === 'ALL_ROUNDER_SPIN'
-      ).length >= 5
-    ) {
-      break;
-    }
-    addPlayer(b);
   }
 
   // 4. Fill remaining up to 11 by highest OVR
@@ -281,6 +341,7 @@ export function createInitialDatabase(rng: SeededRNG, userTeamId: string): {
   players: Record<string, Player>;
   venues: Record<string, Venue>;
   domesticPoolIds: string[];
+  clock: GameClock;
 } {
   const venues = loadDefaultVenues();
   const teams: Record<string, Team> = {};
@@ -450,7 +511,7 @@ export function createInitialDatabase(rng: SeededRNG, userTeamId: string): {
     domesticPoolIds.push(pid);
   }
 
-  return { teams, players, venues, domesticPoolIds };
+  return { teams, players, venues, domesticPoolIds, clock: { day: 1, seasonNumber: 1, year: 2027, phase: 'PRE_SEASON' } };
 }
 
 export function exportDatabasePack(teams: Record<string, Team>, venues: Record<string, Venue>, players: Record<string, Player>): string {

@@ -87,6 +87,54 @@ This README is the implementation plan in **8 steps**, ordered so each step prod
 
 ---
 
+### Match Engine v2 (current implementation)
+
+One state machine drives every match. `simulateMatch()` (quick sim) and `initLiveMatch()` / `stepLiveBall()` (the interactive
+Match Center) run the *same* step function, so a quick sim and a live sim with the same seed are bit-identical
+(tested). Files:
+
+| File | Responsibility |
+| --- | --- |
+| `engine/ballModel.ts` | One delivery: batter intent, delivery choice & execution, outcome probabilities, dismissals, run-outs, DRS, shots, wagon wheel, commentary |
+| `engine/conditions.ts` | Per-match pitch + weather + dew + rain plan, how they evolve ball by ball, the curator's (noisy) pitch report, AI toss decision |
+| `engine/dls.ts` | DLS-style resources, revised targets, par scores, win probability |
+| `engine/matchAI.ts` | AI captaincy: bowler choice (matchups, conditions), next batter, field setting, impact player, super-over picks |
+| `engine/matchReport.ts` | Ratings, Player of the Match (incl. fielding), narrative report & turning point |
+| `engine/matchEngine.ts` | State machine: toss, innings, rain interruptions, finish, super overs |
+
+**What a ball now models**
+
+* **Pitch & weather** are drawn per match from the venue's typical strip (± jitter), then evolve: new-ball swing fades within ~6 overs,
+  seam fades, turn grows with wear (more so on dry/turning strips), bounce falls, and dew builds in the chase (wet ball: spinners lose grip,
+  yorkers go astray, more wides and dropped catches, easier hitting). Effects are *centred on the venue's own average* so each ground keeps
+  its character (`parScore`, `paceAssist`, `spinAssist`). Strip wear also carries across a season (`venueMatchesPlayed`).
+* **Batter intent** comes from the approach, phase, required-rate gap, wickets in hand, settling in, rebuilding after a wicket and dot-ball pressure.
+* **Delivery layer** (yorker, wide yorker, bouncer, slower ball, flighted, quicker, googly...) is chosen from phase and bowler skills and
+  can be executed well or badly. It is mean-preserving (it reshapes variance and dismissal modes rather than shifting a bowler's overall rates).
+* **Stat matchups**: batter vs pace/spin *and* bowler per-phase profiles (normalised against the league pool).
+* **Field presets** and fielding ratings now matter (they previously did nothing): catching, ground fielding (boundary saves), throwing
+  (run-outs, overthrows), and powerplay fielding restrictions. AI captains adjust the field dynamically; the user can override live.
+* **Dismissal modes** follow the delivery, intent and pitch (caught behind vs deep vs ring, c&b, stumped, bowled/LBW on low pitches),
+  with dropped catches by fielder, run-outs as a hazard on run attempts, and umpire errors + DRS for both sides.
+* **Rain**: pre-match delays, first-innings cuts, innings-break cuts and mid-chase stoppages, each with a DLS-style revised target.
+  League games can be washed out (no result, 1 point each); playoffs always get a result.
+* **Toss & team management**: the pitch report is shown first, a human toss winner chooses, AI captains decide from the *reported* conditions.
+  AI uses the impact player coherently; late wickets send hitters up the order; super overs use three batters and one bowler, repeat until decided.
+* **Reporting**: win-probability per ball, turning point, match report, delivery speed/type/shot on every ball, correct wagon-wheel geometry.
+
+**Calibration** (`scripts/calibrate.ts`, targets in `src/tests/*.test.ts`)
+
+```
+npx vite-node scripts/calibrate.ts 4000            # report
+npx vite-node scripts/calibrate.ts 1500 '{"fourBase":0.14}'   # try overrides of STAT_MODEL
+```
+
+Current defaults give (n=4000): 1st innings ~178 / 6.1 wkts, RPO 9.7 / 8.3 / 11.1 (PP / middle / death), 14 fours + 8.5 sixes per innings,
+extras ~8, chasing sides win ~54%, 0.2 hundreds per match, ~2% super overs, venue averages within a few runs of each `parScore`.
+
+**Rain-rule table**: `scripts/collectDls.ts` simulates first innings and records expected runs remaining by (overs left, wickets lost);
+`scripts/fitDls.py` fits `R(u, w) = Z0[w](1 - exp(-B[w] u))` and prints the constants for `engine/dls.ts`. Re-run both after changing the ball model.
+
 ## Step 4: Squad Management, Tactics & Coaching
 
 **Goal:** Give the manager meaningful levers *between* matches.

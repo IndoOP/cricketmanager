@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Play,
   Pause,
@@ -21,11 +21,14 @@ import {
   applyUserImpactSub,
   initLiveMatch,
   LiveInningsState,
+  prepareMatch,
   stepLiveBall,
+  venueMatchesPlayed,
 } from '../../engine/matchEngine';
 import { SeededRNG } from '../../engine/rng';
 import { InningsScorecard, MatchApproach } from '../../engine/types';
 import { formatOvers, getBattingRating, getBowlingRating, validateXI } from '../../engine/playerUtils';
+import { FieldControl, LiveConditionsStrip, MatchReportCard, PitchReportCard, WinProbChart } from '../components/MatchInsights';
 
 export const MatchCenterScreen: React.FC = () => {
   const {
@@ -48,6 +51,7 @@ export const MatchCenterScreen: React.FC = () => {
   const [scorecardTab, setScorecardTab] = useState<1 | 2>(1);
   const [batterCountdown, setBatterCountdown] = useState(5);
   const [pendingImpactSubId, setPendingImpactSubId] = useState<string | null>(null);
+  const [tossChoice, setTossChoice] = useState<'BAT' | 'BOWL' | null>(null);
 
   const fixture =
     (live && !live.finishedResult ? game?.fixtures.find((f) => f.id === live.matchId) : undefined) ??
@@ -101,6 +105,45 @@ export const MatchCenterScreen: React.FC = () => {
     return () => clearInterval(interval);
   }, [live?.awaitingBatterSelection, setLive]);
 
+  // Pre-match: draw the conditions and toss exactly as the engine will (same random state), so the report is real.
+  const prematch = useMemo(() => {
+    if (!game || !fixture || fixture.played || live) return null;
+    try {
+      const home = game.teams[fixture.homeTeamId];
+      const away = game.teams[fixture.awayTeamId];
+      const venue = game.venues[fixture.venueId];
+      const base = {
+        stage: fixture.stage,
+        homeTeam: home,
+        awayTeam: away,
+        venue,
+        venueMatchesPlayed: venueMatchesPlayed(game.fixtures, fixture.venueId),
+      };
+      const setup = prepareMatch({ ...base, rng: new SeededRNG(game.rngState) });
+      const userInMatch = home.id === game.userTeamId || away.id === game.userTeamId;
+      const userWon = userInMatch && setup.tossWinnerId === game.userTeamId;
+      let ai: { decision: 'BAT' | 'BOWL'; note: string } | null = null;
+      if (!userWon) {
+        const pv = initLiveMatch({
+          matchId: fixture.id,
+          seasonNumber: game.clock.seasonNumber,
+          ...base,
+          players: game.players,
+          rng: new SeededRNG(game.rngState),
+          setup,
+        });
+        ai = { decision: pv.tossDecision, note: pv.tossNote };
+      }
+      return { setup, userWon, ai };
+    } catch {
+      return null; // e.g. an invalid XI: the validation banner already explains it
+    }
+  }, [fixture?.id, fixture?.played, live === null, game?.rngState]);
+
+  useEffect(() => {
+    setTossChoice(null);
+  }, [fixture?.id]);
+
   if (!game || !fixture) {
     return (
       <div className="rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center text-sm text-slate-400">
@@ -125,6 +168,9 @@ export const MatchCenterScreen: React.FC = () => {
       venue,
       players: game.players,
       rng,
+      venueMatchesPlayed: venueMatchesPlayed(game.fixtures, fixture.venueId),
+      setup: prematch?.setup,
+      tossDecision: prematch?.userWon ? tossChoice ?? undefined : undefined,
     });
     setLive(session);
     setIsPlaying(autoPlay);
@@ -414,14 +460,14 @@ export const MatchCenterScreen: React.FC = () => {
               </button>
               <button
                 onClick={() => startLive(false)}
-                disabled={isXIInvalid}
+                disabled={isXIInvalid || Boolean(prematch?.userWon && !tossChoice)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-sky-400 disabled:opacity-40"
               >
                 <SkipForward className="h-3.5 w-3.5" /> Interactive Ball-by-Ball
               </button>
               <button
                 onClick={() => startLive(true)}
-                disabled={isXIInvalid}
+                disabled={isXIInvalid || Boolean(prematch?.userWon && !tossChoice)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400 disabled:opacity-40"
               >
                 <Play className="h-3.5 w-3.5 fill-current" /> Watch Live Broadcast
@@ -454,11 +500,10 @@ export const MatchCenterScreen: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
               <div className="text-sm font-black text-emerald-300">
                 {displayedResult.marginText}
-                {displayedResult.rainAffected && ' (DLS Method)'}
               </div>
               <div className="flex items-center gap-1.5 text-xs text-amber-300">
                 <Award className="h-4 w-4" /> Player of the Match:{' '}
-                <span className="font-bold text-white">{game.players[displayedResult.manOfTheMatchId]?.name}</span>
+                <span className="font-bold text-white">{game.players[displayedResult.manOfTheMatchId]?.name ?? '—'}</span>
               </div>
             </div>
 
@@ -497,6 +542,62 @@ export const MatchCenterScreen: React.FC = () => {
         )}
       </div>
 
+      {/* PRE-MATCH: pitch report + toss */}
+      {prematch && !live && !fixture.played && (
+        <div className="space-y-4">
+          <PitchReportCard report={prematch.setup.conditions.report} venueName={venue?.name} />
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">The Toss</h3>
+            <p className="mt-1.5 text-sm text-slate-200">
+              <span className="font-black text-white">{game.teams[prematch.setup.tossWinnerId].name}</span> won the toss.
+              {prematch.ai && (
+                <>
+                  {' '}
+                  <span className="text-slate-300">{prematch.ai.note}</span>
+                </>
+              )}
+            </p>
+            {prematch.userWon && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-slate-400">Your call, skipper:</span>
+                {(['BAT', 'BOWL'] as const).map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => setTossChoice(d)}
+                    className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                      tossChoice === d ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    {d === 'BAT' ? 'Bat first' : 'Bowl first'}
+                  </button>
+                ))}
+                {!tossChoice && <span className="text-[11px] text-slate-500">Choose to unlock the ball-by-ball modes (Quick Sim lets your captain decide).</span>}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Rain & DLS banner */}
+      {live && !live.finishedResult && live.interruptions.length > 0 && (
+        <div className="rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-4 py-3 text-xs text-indigo-200">
+          <div className="font-black uppercase tracking-wide text-indigo-300">Rain interruption</div>
+          {live.interruptions.map((i, idx) => (
+            <div key={idx}>{i.note}</div>
+          ))}
+          {live.dls && (
+            <div className="mt-1 font-bold text-white">
+              DLS: original target {live.dls.originalTarget} → revised {live.dls.revisedTarget} from {live.dls.team2Overs} overs.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Post-match report */}
+      {displayedResult && displayedResult.report && (
+        <MatchReportCard result={displayedResult} first={game.teams[displayedResult.innings1.battingTeamId]} second={game.teams[displayedResult.innings2.battingTeamId]} />
+      )}
+
       {/* LIVE TV BROADCAST SCOREBUG + MANAGER CONTROLS */}
       {live && activeInn && !live.finishedResult && (
         <div className="space-y-4">
@@ -517,7 +618,7 @@ export const MatchCenterScreen: React.FC = () => {
                       {activeInn.totalRuns}/{activeInn.wickets}
                     </span>
                     <span className="text-sm font-semibold text-slate-400">
-                      ({formatOvers(activeInn.legalBalls)} / {live.totalOvers} ov)
+                      ({formatOvers(activeInn.legalBalls)} / {activeInn.scheduledOvers} ov)
                     </span>
                   </div>
                   <div className="text-xs text-slate-400">
@@ -531,11 +632,11 @@ export const MatchCenterScreen: React.FC = () => {
                           {Math.max(0, activeInn.targetRuns - activeInn.totalRuns)}
                         </span>{' '}
                         off{' '}
-                        <span className="font-bold text-white">{live.totalOvers * 6 - activeInn.legalBalls}</span> balls
+                        <span className="font-bold text-white">{activeInn.scheduledOvers * 6 - activeInn.legalBalls}</span> balls
                         {' '}(RRR{' '}
                         {(
                           ((activeInn.targetRuns - activeInn.totalRuns) /
-                            Math.max(1, live.totalOvers * 6 - activeInn.legalBalls)) *
+                            Math.max(1, activeInn.scheduledOvers * 6 - activeInn.legalBalls)) *
                           6
                         ).toFixed(2)}
                         )
@@ -720,6 +821,14 @@ export const MatchCenterScreen: React.FC = () => {
                   </div>
                 )}
 
+                {isUserBowling && (
+                  <FieldControl
+                    current={activeInn.fieldPreset}
+                    override={live.liveFieldPreset}
+                    onChange={(p) => setLive({ ...live, liveFieldPreset: p })}
+                  />
+                )}
+
                 {(isUserBatting || isUserBowling) && !userUsedImpactInMatch && benchSubs.length > 0 && (
                   <select
                     value=""
@@ -861,6 +970,25 @@ export const MatchCenterScreen: React.FC = () => {
         </div>
       )}
 
+      {/* Live conditions + win probability */}
+      {live && !live.finishedResult && activeInn && (
+        <div className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 lg:grid-cols-2">
+          <div className="space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Conditions Right Now</h3>
+            <LiveConditionsStrip live={live} />
+            <div className="text-[11px] text-slate-500">
+              Field: <span className="font-bold text-slate-300">{activeInn.fieldPreset.replace('_', ' ')}</span>
+              {isUserBowling && ' (set it from the controls above)'}
+            </div>
+          </div>
+          <WinProbChart
+            balls={live.balls}
+            firstTeam={game.teams[live.innings1.battingTeamId]}
+            secondTeam={game.teams[live.innings1.bowlingTeamId]}
+          />
+        </div>
+      )}
+
       {/* Commentary + Wagon Wheel + Manhattan */}
       {(live?.balls.length || displayedResult?.balls.length) ? (
         <div className="grid gap-5 lg:grid-cols-3">
@@ -883,13 +1011,21 @@ export const MatchCenterScreen: React.FC = () => {
                   }`}
                 >
                   {b.commentary}
+                  {(b.note || b.field) && (
+                    <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">
+                      {b.note && (
+                        <span className="rounded bg-slate-950/60 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-amber-300">{b.note}</span>
+                      )}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
           </div>
 
           <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 flex flex-col items-center justify-center">
-            <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Wagon Wheel</h3>
+            <h3 className="mb-0.5 text-xs font-bold uppercase tracking-wider text-slate-400">Wagon Wheel</h3>
+            <div className="mb-1 text-[9px] uppercase tracking-wide text-slate-500">Bowler's end ↑ · off side right for right-handers</div>
             <svg viewBox="0 0 200 200" className="h-44 w-44">
               <circle cx="100" cy="100" r="90" fill="#064e3b" stroke="#10b981" strokeWidth="2" />
               <circle cx="100" cy="100" r="45" fill="none" stroke="#34d399" strokeDasharray="3 3" strokeOpacity="0.4" />

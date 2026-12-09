@@ -20,6 +20,12 @@ class IPLManagerDB extends Dexie {
     this.version(1).stores({
       saves: 'saveId, updatedAt, saveName',
     });
+    this.version(2).stores({
+      saves: 'saveId, updatedAt, saveName',
+    });
+    this.version(3).stores({
+      saves: 'saveId, updatedAt, saveName',
+    });
   }
 }
 

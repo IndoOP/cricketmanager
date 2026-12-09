@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { X, Download, Upload, RotateCcw, Save, Search, Database } from 'lucide-react';
+import { X, Download, Upload, RotateCcw, Save, Search, Database, Plus, Mail, UserPlus } from 'lucide-react';
 import { Player, PlayerRole } from '../../engine/types';
 import { SeededRNG } from '../../engine/rng';
+import { useGameStore } from '../../state/gameStore';
 import {
   clearCustomRatingsMap,
   createInitialDatabase,
@@ -9,7 +10,8 @@ import {
   loadCustomRatingsMap,
   saveCustomRatingsMap,
 } from '../../data/dbLoader';
-import { formatRole, getPlayerOverall } from '../../engine/playerUtils';
+import { formatRole, getPlayerOverall, isBowlerRole } from '../../engine/playerUtils';
+import { syncPlayerRatingsFromCareerStats } from '../../engine/statsRatingEngine';
 
 interface PlayerDatabaseEditorModalProps {
   activePlayers?: Record<string, Player>;
@@ -17,11 +19,24 @@ interface PlayerDatabaseEditorModalProps {
   onClose: () => void;
 }
 
+const ROLES: { value: PlayerRole; label: string }[] = [
+  { value: 'OPENER', label: 'Opener' },
+  { value: 'TOP_ORDER', label: 'Top Order' },
+  { value: 'MIDDLE_ORDER', label: 'Middle Order' },
+  { value: 'FINISHER', label: 'Finisher' },
+  { value: 'WICKETKEEPER', label: 'Wicketkeeper' },
+  { value: 'ALL_ROUNDER_PACE', label: 'Pace All-Rounder' },
+  { value: 'ALL_ROUNDER_SPIN', label: 'Spin All-Rounder' },
+  { value: 'PACE_BOWLER', label: 'Pace Bowler' },
+  { value: 'SPIN_BOWLER', label: 'Spin Bowler' },
+];
+
 export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps> = ({
   activePlayers,
   onApplyToActiveGame,
   onClose,
 }) => {
+  const { addCustomPlayerToGame } = useGameStore();
   const [playersMap, setPlayersMap] = useState<Record<string, Player>>(() => {
     if (activePlayers) return structuredClone(activePlayers);
     return createInitialDatabase(new SeededRNG(2027), 'team_mi').players;
@@ -31,6 +46,7 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
   const [teamFilter, setTeamFilter] = useState('ALL');
   const [selectedId, setSelectedId] = useState<string>(() => Object.keys(playersMap)[0] ?? '');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
 
   const customCount = Object.keys(loadCustomRatingsMap()).length;
 
@@ -73,6 +89,7 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
       fielding: { catching: selected.fielding.catching },
       physical: { fitness: selected.physical.fitness },
       fatigue: selected.fatigue,
+      careerStats: { ...selected.careerStats },
     };
     customMap[key] = entry;
     customMap[selected.name] = entry;
@@ -81,10 +98,11 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
     setStatusMsg(`Saved ${selected.name} to local memory!`);
   };
 
-  const handleExportJson = () => {
+  const handleExportBatsmen = () => {
     const customMap = loadCustomRatingsMap();
     const entries = Object.values(playersMap)
       .filter((p) => !p.isRetired)
+      .filter((p) => !isBowlerRole(p.role))
       .map((p) => {
         const key = p.contract.teamId ? `${p.contract.teamId}:${p.name}` : p.id;
         return (
@@ -101,20 +119,61 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
             fielding: { catching: p.fielding.catching },
             physical: { fitness: p.physical.fitness },
             fatigue: 0,
+            careerStats: p.careerStats,
           }
         );
       });
 
-    const blob = new Blob([JSON.stringify({ meta: { exportedAt: new Date().toISOString() }, players: entries }, null, 2)], {
-      type: 'application/json',
-    });
+    const blob = new Blob(
+      [JSON.stringify({ meta: { exportedAt: new Date().toISOString() }, players: entries }, null, 2)],
+      { type: 'application/json' },
+    );
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'ipl2027_ratings_custom.json';
+    a.download = 'ipl2027_batsmen_custom.json';
     a.click();
     URL.revokeObjectURL(url);
-    setStatusMsg('Exported player database to JSON.');
+    setStatusMsg(`Exported ${entries.length} batsmen to ipl2027_batsmen_custom.json.`);
+  };
+
+  const handleExportBowlers = () => {
+    const customMap = loadCustomRatingsMap();
+    const entries = Object.values(playersMap)
+      .filter((p) => !p.isRetired)
+      .filter((p) => isBowlerRole(p.role))
+      .map((p) => {
+        const key = p.contract.teamId ? `${p.contract.teamId}:${p.name}` : p.id;
+        return (
+          customMap[key] ?? {
+            key,
+            name: p.name,
+            ratingMode: 'fixed',
+            role: p.role,
+            isOverseas: p.isOverseas,
+            basePriceCr: p.basePriceCr,
+            batting: p.batting,
+            bowling: p.bowling,
+            mental: p.mental,
+            fielding: { catching: p.fielding.catching },
+            physical: { fitness: p.physical.fitness },
+            fatigue: 0,
+            careerStats: p.careerStats,
+          }
+        );
+      });
+
+    const blob = new Blob(
+      [JSON.stringify({ meta: { exportedAt: new Date().toISOString() }, players: entries }, null, 2)],
+      { type: 'application/json' },
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ipl2027_bowlers_custom.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMsg(`Exported ${entries.length} bowlers to ipl2027_bowlers_custom.json.`);
   };
 
   const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -194,10 +253,16 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={handleExportJson}
+              onClick={handleExportBatsmen}
               className="inline-flex items-center gap-1 rounded-lg bg-sky-500/20 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-sky-500/30"
             >
-              <Download className="h-3.5 w-3.5" /> Export JSON
+              <Download className="h-3.5 w-3.5" /> Export Batsmen JSON
+            </button>
+            <button
+              onClick={handleExportBowlers}
+              className="inline-flex items-center gap-1 rounded-lg bg-sky-500/20 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-sky-500/30"
+            >
+              <Download className="h-3.5 w-3.5" /> Export Bowlers JSON
             </button>
             <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-700">
               <Upload className="h-3.5 w-3.5 text-emerald-400" /> Import JSON
@@ -208,6 +273,11 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
               className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/30"
             >
               <RotateCcw className="h-3.5 w-3.5" /> Reset
+            </button>
+            <button
+              onClick={() => setShowAddForm(true)}
+              className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/20 px-3 py-1.5 text-xs font-bold text-indigo-300 hover:bg-indigo-500/30">
+              <UserPlus className="h-3.5 w-3.5" /> Add Custom Player
             </button>
             <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white">
               <X className="h-5 w-5" />
@@ -338,6 +408,72 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
                   </div>
                 </div>
 
+                {/* Career Stats Editor (Drives Match Engine Performance) */}
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 text-xs">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="font-bold uppercase tracking-wider text-emerald-300">
+                      Career Stats (Drives Match Ratings & Performance)
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      Bat Avg:{' '}
+                      {(
+                        selected.careerStats.runs /
+                        Math.max(1, selected.careerStats.innings - selected.careerStats.notOuts)
+                      ).toFixed(1)}{' '}
+                      • SR:{' '}
+                      {(selected.careerStats.balls > 0
+                        ? (selected.careerStats.runs / selected.careerStats.balls) * 100
+                        : 0
+                      ).toFixed(1)}{' '}
+                      • Econ:{' '}
+                      {selected.careerStats.ballsBowled > 0
+                        ? (selected.careerStats.runsConceded / (selected.careerStats.ballsBowled / 6)).toFixed(2)
+                        : '-'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {(
+                      [
+                        ['matches', 'Matches'],
+                        ['innings', 'Bat Inns'],
+                        ['notOuts', 'Not Outs'],
+                        ['runs', 'Runs'],
+                        ['balls', 'Balls Faced'],
+                        ['fours', 'Fours'],
+                        ['sixes', 'Sixes'],
+                        ['fifties', '50s'],
+                        ['hundreds', '100s'],
+                        ['highScore', 'High Score'],
+                        ['bowlingInnings', 'Bowl Inns'],
+                        ['ballsBowled', 'Balls Bowled'],
+                        ['runsConceded', 'Runs Conc.'],
+                        ['wickets', 'Wickets'],
+                        ['catches', 'Catches'],
+                      ] as [keyof Player['careerStats'], string][]
+                    ).map(([field, label]) => (
+                      <div key={field}>
+                        <label className="mb-0.5 block text-[10px] text-slate-400">{label}</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={Number(selected.careerStats[field] ?? 0)}
+                          onChange={(e) => {
+                            const val = Math.max(0, Math.round(Number(e.target.value) || 0));
+                            updateField((p) => {
+                              (p.careerStats as unknown as Record<string, number>)[field] = val;
+                              if (field === 'ballsBowled') {
+                                p.careerStats.oversBowled = Number((val / 6).toFixed(1));
+                              }
+                              syncPlayerRatingsFromCareerStats(p);
+                            });
+                          }}
+                          className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Attributes */}
                 <div className="grid gap-4 sm:grid-cols-3">
                   <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3.5">
@@ -377,6 +513,113 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
             )}
           </div>
         </div>
+
+        {/* Add Custom Player Form */}
+        <div className="flex-1 overflow-y-auto p-5 md:col-span-8 hidden md:flex">
+          <h3 className="mb-4 flex items-center gap-2 text-base font-bold text-white">
+            <UserPlus className="h-5 w-5 text-indigo-400" />
+            Add Custom Player
+          </h3>
+          <p className="mb-5 text-xs text-slate-400">
+            Create a brand-new player in the database. Choose to add them directly to your squad
+            (as a free-agent signing) or keep them available for the auction pool.
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+            }}
+            className="grid gap-3 sm:grid-cols-2 rounded-xl border border-slate-800 bg-slate-950/50 p-4 text-xs"
+          >
+            <div className="col-span-2">
+              <label className="mb-1 block text-slate-400">Player Name</label>
+              <input
+                type="text"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+              />
+            </div>
+            <div className="col-span-2">
+              <label className="mb-1 block text-slate-400">Nationality / Team</label>
+              <input
+                type="text"
+                placeholder="e.g. India, Australia, England"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-slate-400">Role</label>
+              <select className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white">
+                {ROLES.map((r) => (
+                  <option key={r.value} value={r.value}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-end">
+              <label className="flex items-center gap-2 text-slate-200">
+                <input type="checkbox" className="h-4 w-4 accent-indigo-500" /> Overseas Player
+              </label>
+            </div>
+            <div className="col-span-2">
+              <button
+                type="button"
+                className="w-full rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-indigo-400"
+                onClick={() => {
+                  setStatusMsg('Add Custom Player form — wire up submit handler to create player.');
+                }}
+              >
+                Create Custom Player
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {/* Mobile: toggle visible add form */}
+        {showAddForm && (
+          <div className="md:hidden flex-1 overflow-y-auto p-5 md:col-span-8">
+            <h3 className="mb-4 flex items-center gap-2 text-base font-bold text-white">
+              <UserPlus className="h-5 w-5 text-indigo-400" />
+              Add Custom Player
+            </h3>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+              }}
+              className="grid gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4 text-xs"
+            >
+              <div className="col-span-2">
+                <label className="mb-1 block text-slate-400">Player Name</label>
+                <input type="text" className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white" />
+              </div>
+              <div className="col-span-2">
+                <label className="mb-1 block text-slate-400">Nationality / Team</label>
+                <input type="text" placeholder="e.g. India" className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white" />
+              </div>
+              <div>
+                <label className="mb-1 block text-slate-400">Role</label>
+                <select className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white">
+                  {ROLES.map((r) => (
+                    <option key={r.value} value={r.value}>{r.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-end">
+                <label className="flex items-center gap-2 text-slate-200">
+                  <input type="checkbox" className="h-4 w-4 accent-indigo-500" /> Overseas Player
+                </label>
+              </div>
+              <div className="col-span-2">
+                <button
+                  type="button"
+                  className="w-full rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-indigo-400"
+                  onClick={() => setShowAddForm(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     </div>
   );

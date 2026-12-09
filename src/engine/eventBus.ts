@@ -7,6 +7,7 @@ export type GameEventMap = {
   BID_WON: { playerId: string; teamId: string; priceCr: number; viaRtm: boolean };
   TRAINING_COMPLETED: { day: number; improvedPlayerIds: string[] };
   TRADE_COMPLETED: { fromTeamId: string; toTeamId: string };
+  TRADE_OFFER_SENT: { fromTeamId: string; toTeamId: string };
   CONTRACT_SIGNED: { playerId: string; teamId: string; salaryCr: number; years: number };
   PHASE_CHANGED: { oldPhase: string; newPhase: string; seasonNumber: number };
   BOARD_CONFIDENCE_CHANGED: { teamId: string; confidence: number; delta: number };

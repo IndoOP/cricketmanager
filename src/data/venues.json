@@ -6,11 +6,17 @@
     "capacity": 33108,
     "pitchType": "FLAT",
     "paceAssist": 1.05,
-    "spinAssist": 0.90,
+    "spinAssist": 0.9,
     "battingFriendly": 1.15,
     "boundarySizeMeters": 62,
     "dewFactor": 0.65,
-    "parScore": 192
+    "parScore": 192,
+    "climate": {
+      "humidity": 0.72,
+      "heat": 0.55,
+      "cloud": 0.35,
+      "rainRisk": 0.55
+    }
   },
   {
     "id": "ven_chepauk",
@@ -18,12 +24,18 @@
     "city": "Chennai",
     "capacity": 38200,
     "pitchType": "TURNING",
-    "paceAssist": 0.90,
+    "paceAssist": 0.9,
     "spinAssist": 1.22,
     "battingFriendly": 0.94,
     "boundarySizeMeters": 68,
     "dewFactor": 0.35,
-    "parScore": 168
+    "parScore": 168,
+    "climate": {
+      "humidity": 0.7,
+      "heat": 0.85,
+      "cloud": 0.25,
+      "rainRisk": 0.3
+    }
   },
   {
     "id": "ven_chinnaswamy",
@@ -36,7 +48,13 @@
     "battingFriendly": 1.22,
     "boundarySizeMeters": 58,
     "dewFactor": 0.55,
-    "parScore": 202
+    "parScore": 202,
+    "climate": {
+      "humidity": 0.55,
+      "heat": 0.35,
+      "cloud": 0.5,
+      "rainRisk": 0.75
+    }
   },
   {
     "id": "ven_eden",
@@ -48,8 +66,14 @@
     "spinAssist": 1.04,
     "battingFriendly": 1.08,
     "boundarySizeMeters": 66,
-    "dewFactor": 0.60,
-    "parScore": 182
+    "dewFactor": 0.6,
+    "parScore": 182,
+    "climate": {
+      "humidity": 0.68,
+      "heat": 0.7,
+      "cloud": 0.45,
+      "rainRisk": 0.65
+    }
   },
   {
     "id": "ven_kotla",
@@ -58,11 +82,17 @@
     "capacity": 35200,
     "pitchType": "SLOW",
     "paceAssist": 0.94,
-    "spinAssist": 1.10,
+    "spinAssist": 1.1,
     "battingFriendly": 1.04,
     "boundarySizeMeters": 61,
-    "dewFactor": 0.50,
-    "parScore": 178
+    "dewFactor": 0.5,
+    "parScore": 178,
+    "climate": {
+      "humidity": 0.3,
+      "heat": 0.9,
+      "cloud": 0.2,
+      "rainRisk": 0.2
+    }
   },
   {
     "id": "ven_mullanpur",
@@ -75,7 +105,13 @@
     "battingFriendly": 1.02,
     "boundarySizeMeters": 69,
     "dewFactor": 0.45,
-    "parScore": 176
+    "parScore": 176,
+    "climate": {
+      "humidity": 0.4,
+      "heat": 0.45,
+      "cloud": 0.35,
+      "rainRisk": 0.35
+    }
   },
   {
     "id": "ven_sms",
@@ -83,11 +119,18 @@
     "city": "Jaipur",
     "capacity": 30000,
     "pitchType": "BALANCED",
-    "paceAssist": 1.00,
+    "paceAssist": 1.0,
     "spinAssist": 1.05,
     "battingFriendly": 1.02,
     "boundarySizeMeters": 72,
-    "parScore": 175
+    "parScore": 175,
+    "climate": {
+      "humidity": 0.25,
+      "heat": 0.9,
+      "cloud": 0.15,
+      "rainRisk": 0.15
+    },
+    "dewFactor": 0.3
   },
   {
     "id": "ven_uppal",
@@ -99,8 +142,14 @@
     "spinAssist": 0.96,
     "battingFriendly": 1.14,
     "boundarySizeMeters": 64,
-    "dewFactor": 0.50,
-    "parScore": 188
+    "dewFactor": 0.5,
+    "parScore": 188,
+    "climate": {
+      "humidity": 0.45,
+      "heat": 0.75,
+      "cloud": 0.3,
+      "rainRisk": 0.4
+    }
   },
   {
     "id": "ven_narendramodi",
@@ -109,11 +158,17 @@
     "capacity": 132000,
     "pitchType": "BALANCED",
     "paceAssist": 1.08,
-    "spinAssist": 1.00,
+    "spinAssist": 1.0,
     "battingFriendly": 1.06,
     "boundarySizeMeters": 71,
     "dewFactor": 0.55,
-    "parScore": 180
+    "parScore": 180,
+    "climate": {
+      "humidity": 0.3,
+      "heat": 0.92,
+      "cloud": 0.15,
+      "rainRisk": 0.15
+    }
   },
   {
     "id": "ven_ekana",
@@ -125,7 +180,13 @@
     "spinAssist": 1.14,
     "battingFriendly": 0.93,
     "boundarySizeMeters": 73,
-    "dewFactor": 0.40,
-    "parScore": 165
+    "dewFactor": 0.4,
+    "parScore": 165,
+    "climate": {
+      "humidity": 0.4,
+      "heat": 0.8,
+      "cloud": 0.25,
+      "rainRisk": 0.25
+    }
   }
 ]

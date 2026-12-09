@@ -1,9 +1,16 @@
 import { GameState, Player, TradeProposal } from './types';
 import { SeededRNG } from './rng';
-import { getPlayerOverall } from './playerUtils';
+import { getPlayerOverall, isBowlerOption } from './playerUtils';
 import { generatePlayer } from '../data/playerGenerator';
 import { gameEvents } from './eventBus';
 import { MAX_OVERSEAS, MAX_SQUAD_SIZE } from './auctionEngine';
+
+export function getTradePlayerValue(p: Player): number {
+  const ovr = getPlayerOverall(p);
+  const base = Math.pow(Math.max(1, ovr - 45), 1.65);
+  const ageMult = p.age <= 24 ? 1.08 : p.age >= 35 ? 0.90 : 1.0;
+  return base * ageMult;
+}
 
 export function processDailyScouting(state: GameState, rng: SeededRNG): void {
   const userTeam = state.teams[state.userTeamId];
@@ -88,14 +95,17 @@ export function evaluateAndSubmitTrade(
 ): { accepted: boolean; reason: string; proposal: TradeProposal } {
   const fromTeam = state.teams[fromTeamId];
   const toTeam = state.teams[toTeamId];
+  const offeredIds = Array.from(new Set(offeredPlayerIds));
+  const requestedIds = Array.from(new Set(requestedPlayerIds));
+  const cashCr = Number.isFinite(cashAdjustmentCr) ? Math.max(0, Number(cashAdjustmentCr.toFixed(2))) : 0;
 
   const proposal: TradeProposal = {
-    id: `trade_${state.clock.day}_${Object.keys(state.tradeProposals).length + 1}`,
+    id: `trade_${state.clock.day}_${state.tradeProposals.length + 1}`,
     fromTeamId,
     toTeamId,
-    offeredPlayerIds,
-    requestedPlayerIds,
-    cashAdjustmentCr,
+    offeredPlayerIds: offeredIds,
+    requestedPlayerIds: requestedIds,
+    cashAdjustmentCr: cashCr,
     status: 'REJECTED',
     dayCreated: state.clock.day,
   };
@@ -105,48 +115,149 @@ export function evaluateAndSubmitTrade(
     return { accepted: false, reason: 'The trade window is currently closed.', proposal };
   }
 
-  const offeredVal =
-    offeredPlayerIds.reduce((s, id) => {
-      const p = state.players[id];
-      return s + (p ? getPlayerOverall(p) + (p.age <= 24 ? 4 : 0) : 0);
-    }, 0) +
-    cashAdjustmentCr * 2.5;
-
-  const requestedVal = requestedPlayerIds.reduce((s, id) => {
-    const p = state.players[id];
-    return s + (p ? getPlayerOverall(p) + (p.age <= 24 ? 4 : 0) : 0);
-  }, 0);
-
-  if (offeredVal < requestedVal - 3) {
+  if (!fromTeam || !toTeam || fromTeamId === toTeamId) {
     state.tradeProposals.unshift(proposal);
-    return { accepted: false, reason: `${toTeam.shortName} rejected: offered package falls short of fair value.`, proposal };
+    return { accepted: false, reason: 'Invalid trade teams.', proposal };
   }
 
-  // Check overseas & squad limits
-  const newToSquadSize = toTeam.squadIds.length - requestedPlayerIds.length + offeredPlayerIds.length;
-  const newFromSquadSize = fromTeam.squadIds.length - offeredPlayerIds.length + requestedPlayerIds.length;
-  if (newToSquadSize > MAX_SQUAD_SIZE || newFromSquadSize > MAX_SQUAD_SIZE) {
+  if (offeredIds.length === 0 || requestedIds.length === 0) {
+    state.tradeProposals.unshift(proposal);
+    return { accepted: false, reason: 'Select at least one player from each team.', proposal };
+  }
+
+  // Ownership & anti-duplication validation
+  for (const id of offeredIds) {
+    if (!fromTeam.squadIds.includes(id) || toTeam.squadIds.includes(id) || state.players[id]?.contract.teamId !== fromTeamId) {
+      state.tradeProposals.unshift(proposal);
+      return { accepted: false, reason: 'One or more offered players are no longer in your squad.', proposal };
+    }
+  }
+  for (const id of requestedIds) {
+    if (!toTeam.squadIds.includes(id) || fromTeam.squadIds.includes(id) || state.players[id]?.contract.teamId !== toTeamId) {
+      state.tradeProposals.unshift(proposal);
+      return { accepted: false, reason: 'One or more requested players are no longer in the target squad.', proposal };
+    }
+  }
+
+  // Purse validation (including salary difference + cash)
+  const offeredSalary = offeredIds.reduce((s, id) => s + (state.players[id]?.contract.salaryCr ?? 0), 0);
+  const requestedSalary = requestedIds.reduce((s, id) => s + (state.players[id]?.contract.salaryCr ?? 0), 0);
+  const newFromPurse = fromTeam.finances.purseRemainingCr + offeredSalary - requestedSalary - cashCr;
+  const newToPurse = toTeam.finances.purseRemainingCr + requestedSalary - offeredSalary + cashCr;
+  if (newFromPurse < 0) {
+    state.tradeProposals.unshift(proposal);
+    return { accepted: false, reason: `Insufficient purse (${fromTeam.shortName} would drop below 0 Cr).`, proposal };
+  }
+  if (newToPurse < 0) {
+    state.tradeProposals.unshift(proposal);
+    return { accepted: false, reason: `${toTeam.shortName} cannot absorb the extra salary cap hit.`, proposal };
+  }
+
+  // Squad size & overseas limits
+  const newFromSquad = fromTeam.squadIds.filter((id) => !offeredIds.includes(id)).concat(requestedIds);
+  const newToSquad = toTeam.squadIds.filter((id) => !requestedIds.includes(id)).concat(offeredIds);
+  if (newToSquad.length > MAX_SQUAD_SIZE || newFromSquad.length > MAX_SQUAD_SIZE) {
     state.tradeProposals.unshift(proposal);
     return { accepted: false, reason: 'Squad size would exceed 25 players.', proposal };
   }
+  const fromOverseas = newFromSquad.filter((id) => state.players[id]?.isOverseas).length;
+  const toOverseas = newToSquad.filter((id) => state.players[id]?.isOverseas).length;
+  if (fromOverseas > MAX_OVERSEAS) {
+    state.tradeProposals.unshift(proposal);
+    return { accepted: false, reason: `${fromTeam.shortName} would exceed the ${MAX_OVERSEAS}-overseas squad limit.`, proposal };
+  }
+  if (toOverseas > MAX_OVERSEAS) {
+    state.tradeProposals.unshift(proposal);
+    return { accepted: false, reason: `${toTeam.shortName} rejected: would exceed the ${MAX_OVERSEAS}-overseas squad limit.`, proposal };
+  }
 
-  // Execute trade
+  // Roster balance protection for AI team
+  const toKeepers = newToSquad.filter((id) => {
+    const p = state.players[id];
+    return p && (p.role === 'WICKETKEEPER' || p.fielding.wicketkeeping >= 55);
+  }).length;
+  const toBowlers = newToSquad.filter((id) => state.players[id] && isBowlerOption(state.players[id])).length;
+  if (toKeepers < 1 || toBowlers < 5) {
+    state.tradeProposals.unshift(proposal);
+    return { accepted: false, reason: `${toTeam.shortName} rejected: cannot compromise wicketkeeper/bowling depth.`, proposal };
+  }
+
+  // Franchise star / untouchable protection + realistic non-linear valuation
+  const toSorted = [...toTeam.squadIds]
+    .map((id) => state.players[id])
+    .filter(Boolean)
+    .sort((a, b) => getPlayerOverall(b) - getPlayerOverall(a));
+  const top2Ids = new Set(toSorted.slice(0, 2).map((p) => p.id));
+
+  const bestOfferedOvr = Math.max(...offeredIds.map((id) => (state.players[id] ? getPlayerOverall(state.players[id]) : 0)));
+  for (const reqId of requestedIds) {
+    const reqP = state.players[reqId];
+    if (!reqP) continue;
+    const reqOvr = getPlayerOverall(reqP);
+    const isFranchiseCornerstone = reqOvr >= 83 || reqId === toTeam.captainId || top2Ids.has(reqId);
+    if (isFranchiseCornerstone && bestOfferedOvr < reqOvr - 2) {
+      state.tradeProposals.unshift(proposal);
+      return {
+        accepted: false,
+        reason: `${toTeam.shortName} considers ${reqP.name} (${reqOvr} OVR) untouchable without an elite ${reqOvr - 2}+ OVR player in return.`,
+        proposal,
+      };
+    }
+  }
+
+  const offeredPlayerVal = offeredIds.reduce((s, id) => {
+    const p = state.players[id];
+    return s + (p ? getTradePlayerValue(p) : 0);
+  }, 0);
+  const requestedVal = requestedIds.reduce((s, id) => {
+    const p = state.players[id];
+    return s + (p ? getTradePlayerValue(p) : 0);
+  }, 0);
+
+  // Cash can bridge at most 20% of a player's value (prevents 4 Cr + bench player exploits)
+  const cappedCashVal = Math.min(cashCr * 10, requestedVal * 0.20);
+  const totalOfferedVal = offeredPlayerVal + cappedCashVal;
+
+  if (totalOfferedVal < requestedVal * 1.05) {
+    state.tradeProposals.unshift(proposal);
+    return {
+      accepted: false,
+      reason: `${toTeam.shortName} rejected: offered package falls short of ${requestedIds.map((id) => state.players[id]?.name).join(', ')}'s market value.`,
+      proposal,
+    };
+  }
+
+  // Execute trade cleanly with zero duplication
   proposal.status = 'ACCEPTED';
-  fromTeam.squadIds = fromTeam.squadIds.filter((id) => !offeredPlayerIds.includes(id)).concat(requestedPlayerIds);
-  toTeam.squadIds = toTeam.squadIds.filter((id) => !requestedPlayerIds.includes(id)).concat(offeredPlayerIds);
+  fromTeam.squadIds = Array.from(new Set(newFromSquad));
+  toTeam.squadIds = Array.from(new Set(newToSquad));
 
-  for (const id of offeredPlayerIds) {
+  for (const id of offeredIds) {
     if (state.players[id]) state.players[id].contract.teamId = toTeamId;
   }
-  for (const id of requestedPlayerIds) {
+  for (const id of requestedIds) {
     if (state.players[id]) state.players[id].contract.teamId = fromTeamId;
   }
 
-  fromTeam.finances.purseRemainingCr = Number((fromTeam.finances.purseRemainingCr - cashAdjustmentCr).toFixed(2));
-  toTeam.finances.purseRemainingCr = Number((toTeam.finances.purseRemainingCr + cashAdjustmentCr).toFixed(2));
+  fromTeam.finances.playerWagesCr = Number((fromTeam.finances.playerWagesCr - offeredSalary + requestedSalary).toFixed(2));
+  toTeam.finances.playerWagesCr = Number((toTeam.finances.playerWagesCr - requestedSalary + offeredSalary).toFixed(2));
+  fromTeam.finances.purseRemainingCr = Number(newFromPurse.toFixed(2));
+  toTeam.finances.purseRemainingCr = Number(newToPurse.toFixed(2));
 
-  fromTeam.playingXIIds = fromTeam.playingXIIds.filter((id) => !offeredPlayerIds.includes(id));
-  toTeam.playingXIIds = toTeam.playingXIIds.filter((id) => !requestedPlayerIds.includes(id));
+  const stripFromTeam = (team: typeof fromTeam, removed: string[]) => {
+    const rm = new Set(removed);
+    team.playingXIIds = team.playingXIIds.filter((id) => !rm.has(id));
+    team.impactPlayerIds = team.impactPlayerIds.filter((id) => !rm.has(id));
+    if (team.batFirstXIIds) team.batFirstXIIds = team.batFirstXIIds.filter((id) => !rm.has(id));
+    if (team.bowlFirstXIIds) team.bowlFirstXIIds = team.bowlFirstXIIds.filter((id) => !rm.has(id));
+    if (team.batFirstImpactIds) team.batFirstImpactIds = team.batFirstImpactIds.filter((id) => !rm.has(id));
+    if (team.bowlFirstImpactIds) team.bowlFirstImpactIds = team.bowlFirstImpactIds.filter((id) => !rm.has(id));
+    if (team.captainId && rm.has(team.captainId)) team.captainId = null;
+    if (team.viceCaptainId && rm.has(team.viceCaptainId)) team.viceCaptainId = null;
+    if (team.wicketkeeperId && rm.has(team.wicketkeeperId)) team.wicketkeeperId = null;
+  };
+  stripFromTeam(fromTeam, offeredIds);
+  stripFromTeam(toTeam, requestedIds);
 
   state.tradeProposals.unshift(proposal);
   gameEvents.emit('TRADE_COMPLETED', { fromTeamId, toTeamId });

@@ -8,14 +8,19 @@ import {
   Team,
 } from './types';
 import { SeededRNG } from './rng';
+import { accrueLiveBall, accrueLiveDismissal } from './battingStats';
+import { accrueLiveBowlingBall, refreshBowlingFromStats } from './bowlingStats';
 import { createInitialDatabase, autoPickPlayingXI } from '../data/dbLoader';
-import { validateXI } from './playerUtils';
+import { validateXI, isSpinStyle, getPlayerOverall } from './playerUtils';
+import { syncPlayerRatingsFromCareerStats } from './statsRatingEngine';
 import { getPhaseForDay, isTrainingDay, SEASON_SCHEDULE } from './clock';
-import { simulateMatch } from './matchEngine';
+import { simulateMatch, venueMatchesPlayed } from './matchEngine';
+import { phaseOf } from './ballModel';
 import { applyPostMatchCondition, processDailyTeamCondition, processOffSeasonProgression } from './trainingEngine';
 import { generateYouthIntake, processDailyScouting } from './scoutingEngine';
 import { fastForwardAuction, prepareRetentionPhase } from './auctionEngine';
 import { createEmptySeasonStats } from './playerUtils';
+import { generateAiTradeOffers, autoRespondAiOffers, assignAiTrainingPlans } from './tradeEngine';
 import { gameEvents } from './eventBus';
 
 export function createInitialStandings(teams: Record<string, Team>): StandingsRow[] {
@@ -128,7 +133,7 @@ export function createNewGame(options: {
   const standings = createInitialStandings(teams);
 
   const state: GameState = {
-    version: 1,
+    version: 2,
     saveId: `save_${Date.now()}`,
     saveName: `${teams[options.userTeamId].shortName} Career`,
     seed,
@@ -190,6 +195,7 @@ export function createNewGame(options: {
     },
     achievements: [],
     tradeWindowOpen: true,
+    aiTradeOffersSeason: 0,
   };
 
   if (!options.startAtLeague) {
@@ -205,12 +211,31 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
   fixture.result = result;
 
   // 1. Update Player Season & Career Stats
+  const matchedPlayerIds = new Set<string>();
   const updateSide = (inn: MatchResult['innings1']) => {
     for (const b of inn.batters) {
-      if (b.balls === 0 && !b.isOut) continue;
       const p = state.players[b.playerId];
+      if (p) matchedPlayerIds.add(p.id);
+      if (b.isOut && b.fielderId && state.players[b.fielderId]) {
+        const fp = state.players[b.fielderId];
+        matchedPlayerIds.add(fp.id);
+        if (b.dismissalType === 'CAUGHT') {
+          fp.seasonStats.catches++;
+          fp.careerStats.catches++;
+          fp.seasonStats.mvpPoints += 4;
+        } else if (b.dismissalType === 'STUMPED') {
+          fp.seasonStats.stumpings++;
+          fp.careerStats.stumpings++;
+          fp.seasonStats.mvpPoints += 6;
+        } else if (b.dismissalType === 'RUN_OUT') {
+          fp.seasonStats.runOuts++;
+          fp.careerStats.runOuts++;
+          fp.seasonStats.mvpPoints += 6;
+        }
+      }
+      if (b.balls === 0 && !b.isOut) continue;
       if (!p) continue;
-      p.seasonStats.matches++;
+
       p.seasonStats.innings++;
       p.seasonStats.runs += b.runs;
       p.seasonStats.balls += b.balls;
@@ -222,10 +247,14 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
       if (b.runs > p.seasonStats.highScore) p.seasonStats.highScore = b.runs;
       p.seasonStats.mvpPoints += b.runs * 0.5 + b.fours * 0.5 + b.sixes * 1.5;
 
+      p.careerStats.innings++;
       p.careerStats.runs += b.runs;
       p.careerStats.balls += b.balls;
       p.careerStats.fours += b.fours;
       p.careerStats.sixes += b.sixes;
+      if (!b.isOut) p.careerStats.notOuts++;
+      if (b.runs >= 100) p.careerStats.hundreds++;
+      else if (b.runs >= 50) p.careerStats.fifties++;
       if (b.runs > p.careerStats.highScore) p.careerStats.highScore = b.runs;
 
       if (!state.records.highestIndividualScore || b.runs > state.records.highestIndividualScore.runs) {
@@ -236,11 +265,23 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
     for (const bw of inn.bowlers) {
       const p = state.players[bw.playerId];
       if (!p) continue;
+      matchedPlayerIds.add(p.id);
+      if (bw.balls > 0) {
+        p.seasonStats.bowlingInnings = (p.seasonStats.bowlingInnings ?? 0) + 1;
+        p.careerStats.bowlingInnings = (p.careerStats.bowlingInnings ?? 0) + 1;
+      }
       p.seasonStats.ballsBowled += bw.balls;
       p.seasonStats.oversBowled = Number((p.seasonStats.ballsBowled / 6).toFixed(1));
       p.seasonStats.runsConceded += bw.runs;
       p.seasonStats.wickets += bw.wickets;
       p.seasonStats.maidens += bw.maidens;
+      if (bw.wickets >= 5) {
+        p.seasonStats.fiveWickets = (p.seasonStats.fiveWickets ?? 0) + 1;
+        p.careerStats.fiveWickets = (p.careerStats.fiveWickets ?? 0) + 1;
+      } else if (bw.wickets >= 4) {
+        p.seasonStats.fourWickets = (p.seasonStats.fourWickets ?? 0) + 1;
+        p.careerStats.fourWickets = (p.careerStats.fourWickets ?? 0) + 1;
+      }
       p.seasonStats.mvpPoints += bw.wickets * 14 + bw.maidens * 4;
 
       if (
@@ -253,7 +294,16 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
 
       p.careerStats.wickets += bw.wickets;
       p.careerStats.ballsBowled += bw.balls;
+      p.careerStats.oversBowled = Number((p.careerStats.ballsBowled / 6).toFixed(1));
       p.careerStats.runsConceded += bw.runs;
+      p.careerStats.maidens += bw.maidens;
+      if (
+        bw.wickets > p.careerStats.bestBowlingWickets ||
+        (bw.wickets === p.careerStats.bestBowlingWickets && bw.runs < p.careerStats.bestBowlingRuns)
+      ) {
+        p.careerStats.bestBowlingWickets = bw.wickets;
+        p.careerStats.bestBowlingRuns = bw.runs;
+      }
 
       if (
         !state.records.bestBowling ||
@@ -282,6 +332,70 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
   updateSide(result.innings1);
   updateSide(result.innings2);
 
+  // Live stat accrual: record every ball for both batter (vs pace/spin) and bowler (by phase).
+  // T20 phase boundaries: PP = overs 0-5, Middle = 6-14, Death = 15+ (scaled when rain shortened the innings).
+  const scheduled = [result.innings1.scheduledOvers ?? 20, result.innings2.scheduledOvers ?? 20];
+  for (const ball of result.balls) {
+    if (ball.innings > 2) continue;
+    const striker = state.players[ball.batterId];
+    const bowler = state.players[ball.bowlerId];
+    const phase = phaseOf(ball.over, scheduled[ball.innings - 1]).key;
+
+    // Batting accrual (wides do not count as balls faced).
+    if (ball.extraType !== 'WIDE' && striker?.battingProfile && bowler) {
+      const kind = isSpinStyle(bowler.bowlingStyle) ? 'spin' : 'pace';
+      if (ball.extraType === 'BYE' || ball.extraType === 'LEG_BYE') {
+        accrueLiveBall(striker, kind, 0, false, false);
+      } else {
+        accrueLiveBall(striker, kind, ball.runsBatter, ball.outcome === 'FOUR', ball.outcome === 'SIX');
+        if (ball.isWicket && ball.dismissalType !== 'RUN_OUT') accrueLiveDismissal(striker, kind);
+      }
+    }
+
+    // Bowling accrual (all balls including wides/no-balls; byes & leg-byes not charged to bowler).
+    if (bowler?.bowlingProfile) {
+      const isWicket = ball.isWicket && ball.dismissalType !== 'RUN_OUT';
+      const isDot = ball.runsBatter === 0 && ball.runsExtras === 0 && !ball.isWicket &&
+        ball.extraType !== 'WIDE' && ball.extraType !== 'NO_BALL' && ball.extraType !== 'BYE' && ball.extraType !== 'LEG_BYE';
+      const runsConceded =
+        ball.extraType === 'BYE' || ball.extraType === 'LEG_BYE'
+          ? 0
+          : ball.runsBatter + ball.runsExtras;
+      accrueLiveBowlingBall(bowler, phase, runsConceded, isWicket, isDot,
+        ball.outcome === 'FOUR', ball.outcome === 'SIX',
+        ball.extraType === 'WIDE', ball.extraType === 'NO_BALL');
+    }
+
+    // Grooming counters for uncapped/prospect players.
+    if (striker?.grooming) {
+      const g = striker.grooming;
+      g.ballsFaced++;
+      g.matchesPlayed = g.matchesPlayed; // no-op, set below per match
+      const kind = isSpinStyle(bowler.bowlingStyle) ? 'spin' : 'pace';
+      if (kind === 'spin') g.spinBallsFaced++; else g.paceBallsFaced++;
+    }
+    if (bowler?.grooming) {
+      const g = bowler.grooming;
+      g.ballsBowled++;
+      if (phase === 'powerplay') g.ppBallsBowled++;
+      else if (phase === 'deathOvers') { g.deathBallsBowled++; g.clutchBalls++; }
+      else g.midBallsBowled++;
+    }
+  }
+
+  for (const pid of matchedPlayerIds) {
+    const p = state.players[pid];
+    if (!p) continue;
+    p.seasonStats.matches++;
+    p.careerStats.matches++;
+    syncPlayerRatingsFromCareerStats(p);
+    if (p.bowlingProfile) refreshBowlingFromStats(p);
+    if (p.grooming) p.grooming.matchesPlayed++;
+  }
+
+  // Post-match grooming growth for uncapped / prospect players.
+  applyGroomingGrowth(state, result, matchedPlayerIds);
+
   if (state.players[result.manOfTheMatchId]) {
     state.players[result.manOfTheMatchId].careerStats.momAwards++;
   }
@@ -306,9 +420,9 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
         row.recentForm = [...row.recentForm.slice(-4), 'L'];
       }
       row.runsFor += batInn.totalRuns;
-      row.oversFor += batInn.wickets === 10 ? 20 : batInn.balls / 6;
+      row.oversFor += batInn.wickets === 10 ? batInn.scheduledOvers ?? 20 : batInn.balls / 6;
       row.runsAgainst += bowlInn.totalRuns;
-      row.oversAgainst += bowlInn.wickets === 10 ? 20 : bowlInn.balls / 6;
+      row.oversAgainst += bowlInn.wickets === 10 ? bowlInn.scheduledOvers ?? 20 : bowlInn.balls / 6;
 
       const rateFor = row.oversFor > 0 ? row.runsFor / row.oversFor : 0;
       const rateAgainst = row.oversAgainst > 0 ? row.runsAgainst / row.oversAgainst : 0;
@@ -483,12 +597,12 @@ export function advanceSingleDay(state: GameState, autoSimUserMatch = false): {
     const venue = state.venues[fix.venueId] ?? Object.values(state.venues)[0];
     if (!home || !away || !venue) continue;
 
-    // Ensure AI teams (and user team only when auto-picking or if their XI is invalid) have a healthy, valid XI
+    // Ensure AI teams have a healthy, valid XI.
+    // The user's XI is NEVER auto-picked here — only via the "Auto Pick Optimal XI" button in Squad screen.
     for (const t of [home, away]) {
+      // A fully automatic sim (autoSimUserMatch) also repairs an invalid user XI (e.g. a fresh injury) rather than crashing.
       const needsAutoPick =
-        t.id !== state.userTeamId ||
-        t.tactics.autoPickXI ||
-        (autoSimUserMatch && validateXI(t, state.players, t.playingXIIds).length > 0);
+        t.id !== state.userTeamId || (autoSimUserMatch && validateXI(t, state.players, t.playingXIIds).length > 0);
       if (needsAutoPick) {
         const sel = autoPickPlayingXI(t, state.players);
         t.playingXIIds = sel.playingXIIds;
@@ -512,6 +626,7 @@ export function advanceSingleDay(state: GameState, autoSimUserMatch = false): {
       venue,
       players: state.players,
       rng,
+      venueMatchesPlayed: venueMatchesPlayed(state.fixtures, fix.venueId),
     });
     applyMatchResultToState(state, fix, res, rng);
   }
@@ -581,6 +696,15 @@ export function advanceSingleDay(state: GameState, autoSimUserMatch = false): {
   // End of season rollover
   if (state.clock.day >= SEASON_SCHEDULE.SEASON_END_DAY) {
     finalizeSeasonAndStartNext(state, rng);
+  }
+
+  // AI trade window activity: auto-respond to offers addressed to AI teams each day,
+  // and generate fresh fair offers once per season at the start of pre-season.
+  if (state.tradeWindowOpen) {
+    autoRespondAiOffers(state, rng);
+    if (state.clock.day === SEASON_SCHEDULE.PRE_SEASON_START) {
+      generateAiTradeOffers(state, rng);
+    }
   }
 
   state.rngState = rng.getState();
@@ -668,6 +792,13 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
   // Off-season aging, retirements, youth intake, reset season stats
   const retired = processOffSeasonProgression(state, rng);
   generateYouthIntake(state, rng, 25);
+  offSeasonGrooming(state);
+
+  // AI squads assign their own training optimally each off-season.
+  for (const t of Object.values(state.teams)) {
+    if (t.isUserControlled) continue;
+    assignAiTrainingPlans(t, state.players);
+  }
 
   for (const p of Object.values(state.players)) {
     if (p.contract.teamId && p.contract.yearsRemaining > 0) {
@@ -707,6 +838,134 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
     body: `Champions: ${state.teams[champId].name}. Orange Cap: ${orangeCap?.name} (${orangeCap?.seasonStats.runs ?? 0} runs). Purple Cap: ${purpleCap?.name} (${purpleCap?.seasonStats.wickets ?? 0} wkts). ${retired.length} players retired. Welcome to Season ${state.clock.seasonNumber}!`,
     isRead: false,
   });
+}
+
+/**
+ * Post-match grooming growth: small attribute increases for uncapped/prospect players
+ * based on match performance, capped by hidden.potential and developmentRate.
+ */
+export function applyGroomingGrowth(state: GameState, result: MatchResult, matchedPlayerIds: Set<string>): void {
+  const batPerf = new Map<string, { runs: number; balls: number; sr: number }>();
+  const bowlPerf = new Map<string, { balls: number; runs: number; wickets: number; economy: number }>();
+
+  for (const inn of [result.innings1, result.innings2]) {
+    for (const b of inn.batters) {
+      batPerf.set(b.playerId, { runs: b.runs, balls: b.balls, sr: b.balls > 0 ? (b.runs / b.balls) * 100 : 0 });
+    }
+    for (const bw of inn.bowlers) {
+      bowlPerf.set(bw.playerId, { balls: bw.balls, runs: bw.runs, wickets: bw.wickets, economy: bw.economy });
+  }}
+
+  for (const pid of matchedPlayerIds) {
+    const p = state.players[pid];
+    if (!p || !p.grooming) continue;
+    const g = p.grooming;
+    const cap = p.hidden.potential;
+    const dev = p.hidden.developmentRate;
+    const step = Math.max(1, Math.floor(dev / 20));
+    let grew = false;
+
+    const bp = batPerf.get(pid);
+    if (bp && bp.balls > 0) {
+      const vsSpin = g.spinBallsFaced > g.paceBallsFaced;
+      if (bp.runs >= 30) {
+        if (vsSpin) { if (p.batting.vsSpin < cap) p.batting.vsSpin = Math.min(cap, p.batting.vsSpin + step); grew = true; }
+        else { if (p.batting.vsPace < cap) p.batting.vsPace = Math.min(cap, p.batting.vsPace + step); grew = true; }
+      }
+      if (bp.sr >= 140) {
+        if (p.batting.power < cap) p.batting.power = Math.min(cap, p.batting.power + step); grew = true;
+      }
+      if (bp.runs >= 50) {
+        if (p.batting.temperament < cap) p.batting.temperament = Math.min(cap, p.batting.temperament + step); grew = true;
+      }
+    }
+
+    const bwp = bowlPerf.get(pid);
+    if (bwp && bwp.balls > 0) {
+      if (bwp.wickets >= 2) {
+        if (p.bowling.deathSkill < cap) p.bowling.deathSkill = Math.min(cap, p.bowling.deathSkill + step); grew = true;
+      }
+      if (bwp.economy < 8.5 && bwp.economy > 0) {
+        if (p.bowling.accuracy < cap) p.bowling.accuracy = Math.min(cap, p.bowling.accuracy + step); grew = true;
+      }
+      if (bwp.wickets >= 3) {
+        const st = p.bowlingStyle;
+        if (st === 'OB' || st === 'LB' || st === 'SLA' || st === 'LWS') {
+          if (p.bowling.spin < cap) p.bowling.spin = Math.min(cap, p.bowling.spin + step);
+        } else {
+          if (p.bowling.speed < cap) p.bowling.speed = Math.min(cap, p.bowling.speed + step);
+        }
+        grew = true;
+      }
+    }
+
+    if (grew) {
+      g.potentialRealized = Math.min(100, Math.round((getPlayerOverall(p) / cap) * 100));
+      const prevOvr = g.growthHistory.length > 0 ? g.growthHistory[g.growthHistory.length - 1] : getPlayerOverall(p);
+      g.growthHistory.push(getPlayerOverall(p));
+      if (g.growthHistory.length > 10) g.growthHistory = g.growthHistory.slice(-10);
+    }
+  }
+}
+
+/**
+ * Off-season grooming step: training-based growth for uncapped/developing players,
+ * plus stage promotion (PROSPECT -> DEVELOPING -> BREAKOUT -> STAR).
+ */
+export function offSeasonGrooming(state: GameState): void {
+  const day = state.clock.day;
+  for (const p of Object.values(state.players)) {
+    if (!p.grooming || p.grooming.stage === 'RELEASED' || p.grooming.stage === 'STAR') continue;
+    const g = p.grooming;
+    const cap = p.hidden.potential;
+    const dev = p.hidden.developmentRate;
+    const step = Math.max(1, Math.floor(dev / 15));
+    g.seasonsTracked++;
+
+    // Training-focus based growth
+    const plan = state.teams[p.contract.teamId ?? '']?.trainingPlans[p.id];
+    const focus = plan?.focus ?? 'NONE';
+    g.trainingFocusHistory.push(focus);
+    if (g.trainingFocusHistory.length > 5) g.trainingFocusHistory = g.trainingFocusHistory.slice(-5);
+
+    let grew = false;
+    if (focus === 'BATTING_PACE' && p.batting.vsPace < cap) { p.batting.vsPace = Math.min(cap, p.batting.vsPace + step); grew = true; }
+    if (focus === 'BATTING_SPIN' && p.batting.vsSpin < cap) { p.batting.vsSpin = Math.min(cap, p.batting.vsSpin + step); grew = true; }
+    if (focus === 'POWER_HITTING' && p.batting.power < cap) { p.batting.power = Math.min(cap, p.batting.power + step); grew = true; }
+    if (focus === 'BOWLING_ACCURACY' && p.bowling.accuracy < cap) { p.bowling.accuracy = Math.min(cap, p.bowling.accuracy + step); grew = true; }
+    if (focus === 'DEATH_BOWLING' && p.bowling.deathSkill < cap) { p.bowling.deathSkill = Math.min(cap, p.bowling.deathSkill + step); grew = true; }
+    if (focus === 'FITNESS' && p.physical.fitness < 100) { p.physical.fitness = Math.min(100, p.physical.fitness + step); grew = true; }
+    if (focus === 'REST' && p.fatigue > 0) { p.fatigue = Math.max(0, p.fatigue - 10); grew = true; }
+
+    // Experience-based growth from balls faced/bowled
+    if (g.ballsFaced > 200) {
+      if (p.batting.timing < cap) { p.batting.timing = Math.min(cap, p.batting.timing + step); grew = true; }
+    }
+    if (g.ballsBowled > 200) {
+      if (p.bowling.variations < cap) { p.bowling.variations = Math.min(cap, p.bowling.variations + step); grew = true; }
+    }
+
+    if (grew) {
+      g.potentialRealized = Math.min(100, Math.round((getPlayerOverall(p) / cap) * 100));
+      g.growthHistory.push(getPlayerOverall(p));
+      if (g.growthHistory.length > 10) g.growthHistory = g.growthHistory.slice(-10);
+    }
+
+    // Stage promotion
+    const ovr = getPlayerOverall(p);
+    if (g.stage === 'PROSPECT' && ovr >= 65 && g.seasonsTracked >= 1) {
+      g.stage = 'DEVELOPING';
+      g.potentialRealized = Math.min(100, Math.round((ovr / cap) * 100));
+    } else if (g.stage === 'DEVELOPING' && ovr >= 75 && g.seasonsTracked >= 2) {
+      g.stage = 'BREAKOUT';
+    } else if (g.stage === 'BREAKOUT' && ovr >= 84) {
+      g.stage = 'STAR';
+      g.promotedToStarDay = day;
+      g.ceilingReached = ovr >= cap;
+    }
+    if (ovr >= cap) g.ceilingReached = true;
+    g.lastGrowthDay = day;
+  }
 }
 
 export function upgradeFacility(

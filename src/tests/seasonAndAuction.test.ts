@@ -23,9 +23,37 @@ describe('Auction & Full Season Integration', () => {
   it('simulates a complete Season 1 from Day 1 through Playoffs into Season 2', () => {
     const state = createNewGame({ userTeamId: 'team_mi', seed: 555, startAtLeague: false });
 
+    // Keep the user's hand-picked XI valid without auto-picking "optimal" players.
+    // Only injured players are swapped for fit squad players; no optimal XI is chosen.
+    const repairUserXI = (s: typeof state) => {
+      const t = s.teams[s.userTeamId];
+      if (!t) return;
+      const xiLists: string[][] = [
+        t.playingXIIds,
+        ...(t.batFirstXIIds ? [t.batFirstXIIds] : []),
+        ...(t.bowlFirstXIIds ? [t.bowlFirstXIIds] : []),
+      ];
+      for (const xi of xiLists) {
+        for (let i = 0; i < xi.length; i++) {
+          const pid = xi[i];
+          const p = s.players[pid];
+          if (!p || !p.injury) continue;
+          const replacement = t.squadIds.find(
+            (id) =>
+              id !== pid &&
+              !xi.includes(id) &&
+              s.players[id]?.injury === null &&
+              s.players[id]?.isOverseas === p.isOverseas
+          );
+          if (replacement) xi[i] = replacement;
+        }
+      }
+    };
+
     let safety = 0;
     while (state.clock.seasonNumber === 1 && safety < 120) {
       safety++;
+      repairUserXI(state);
       advanceSingleDay(state, true);
     }
 

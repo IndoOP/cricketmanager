@@ -7,7 +7,7 @@ import { formatRole, getPlayerOverall, getTeamStrength } from '../../engine/play
 export const TacticsTrainingScreen: React.FC<{ initialSubTab?: 'TACTICS' | 'TRAINING' }> = ({
   initialSubTab = 'TACTICS',
 }) => {
-  const { game, updateUserTactics, updateTrainingPlan, upgradeStaffMember, setSelectedPlayerId } = useGameStore();
+  const { game, updateUserTactics, updateTrainingPlan, autoTrainBench, upgradeStaffMember, setSelectedPlayerId } = useGameStore();
   const [subTab, setSubTab] = useState<'TACTICS' | 'TRAINING'>(initialSubTab);
 
   if (!game) return null;
@@ -30,6 +30,9 @@ export const TacticsTrainingScreen: React.FC<{ initialSubTab?: 'TACTICS' | 'TRAI
     'BATTING_SPIN',
     'POWER_HITTING',
     'BOWLING_ACCURACY',
+    'BOWLING_PACE_SEAM',
+    'BOWLING_SPIN_VARIATIONS',
+    'BOWLING_ALL_ROUND',
     'DEATH_BOWLING',
     'FIELDING',
     'FITNESS',
@@ -98,6 +101,13 @@ export const TacticsTrainingScreen: React.FC<{ initialSubTab?: 'TACTICS' | 'TRAI
 
           <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-sky-400">Bowling & Field Instructions</h3>
+            <div className="rounded-lg bg-slate-950/60 p-3 text-[11px] leading-relaxed text-slate-400">
+              <span className="font-bold text-slate-200">Attacking</span>: slips and catchers — more wickets, more boundaries, easy singles.{' '}
+              <span className="font-bold text-slate-200">Defensive</span>: fielders back — fewer boundaries and wickets.{' '}
+              <span className="font-bold text-slate-200">Death contain</span>: riders on the rope — far fewer fours, but singles and twos open up.
+              Defensive settings are only half as effective in the powerplay (fielding restrictions). Your captain adjusts on the fly
+              (e.g. attacking for a new batter); during a live match you can override the field yourself.
+            </div>
             {(
               [
                 ['Powerplay Field', 'powerplayField'],
@@ -223,6 +233,12 @@ export const TacticsTrainingScreen: React.FC<{ initialSubTab?: 'TACTICS' | 'TRAI
               <Sparkles className="h-3.5 w-3.5 text-amber-400" /> Quick Camp Presets:
             </span>
             <div className="flex flex-wrap gap-2">
+              <button
+                onClick={autoTrainBench}
+                className="rounded-lg border border-purple-500/40 bg-purple-500/15 px-3 py-1 text-xs font-bold text-purple-200 hover:bg-purple-500/25"
+              >
+                Auto-Train Bench (Overall)
+              </button>
               <button
                 onClick={() => applyBulkTraining('REST', 'LIGHT')}
                 className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"

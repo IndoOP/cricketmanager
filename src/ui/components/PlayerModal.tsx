@@ -2,7 +2,6 @@ import React from 'react';
 import { X, Shield, Plane, Activity, Award } from 'lucide-react';
 import { Player } from '../../engine/types';
 import { formatRole, getBattingRating, getBowlingRating, getFieldingRating, getPlayerOverall } from '../../engine/playerUtils';
-
 interface PlayerModalProps {
   player: Player;
   teamName?: string;
@@ -86,6 +85,64 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
           </div>
         </div>
 
+        {/* Stat profile: the real numbers the batting ratings and the match engine are built from */}
+        {player.battingProfile && (
+          <div className="mx-5 mt-5 rounded-lg border border-slate-800 bg-slate-950/40 p-3.5">
+            <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+              Batting stat profile (drives ratings &amp; match engine)
+            </h3>
+            <div className="grid gap-3 text-sm sm:grid-cols-2">
+              {(['pace', 'spin'] as const).map((k) => {
+                const c = player.battingProfile![k];
+                const l = player.battingProfile!.live[k];
+                const balls = c.ballsFaced + l.balls;
+                const runs = c.runs + l.runs;
+                const outs = c.dismissals + l.dismissals;
+                const dots = c.dotBalls + l.dots;
+                const sixes = c.sixes + l.sixes;
+                const fours = c.fours + l.fours;
+                return (
+                  <div key={k} className="rounded border border-slate-800 p-2.5">
+                    <div className="mb-1 text-xs font-semibold uppercase text-slate-400">vs {k}</div>
+                    <div className="flex justify-between"><span>Avg / SR</span><span>{outs ? (runs / outs).toFixed(1) : '–'} / {balls ? ((runs / balls) * 100).toFixed(1) : '–'}</span></div>
+                    <div className="flex justify-between"><span>Dot % / Balls per 4-6</span><span>{balls ? ((dots / balls) * 100).toFixed(0) : '–'}% / {fours + sixes ? (balls / (fours + sixes)).toFixed(1) : '–'}</span></div>
+                    <div className="flex justify-between"><span>Balls faced</span><span>{balls}{l.balls > 0 ? ` (+${l.balls} in-game)` : ''}</span></div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {player.bowlingProfile && (
+          <div className="mx-5 mt-5 rounded-lg border border-slate-800 bg-slate-950/40 p-3.5">
+            <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+              Bowling stat profile (drives ratings &amp; match engine)
+            </h3>
+            <div className="grid gap-3 text-sm sm:grid-cols-3">
+              {(['powerplay', 'middleOvers', 'deathOvers'] as const).map((k) => {
+                const c = player.bowlingProfile![k];
+                const l = player.bowlingProfile!.live[k];
+                const balls = c.balls + l.balls;
+                const runs = c.runsConceded + l.runsConceded;
+                const wickets = c.wickets + l.wickets;
+                const dots = c.dotBalls + l.dots;
+                const boundaries = c.foursConceded + c.sixesConceded + l.foursConceded + l.sixesConceded;
+                const econ = balls > 0 ? ((runs / balls) * 6).toFixed(2) : '–';
+                const sr = wickets > 0 ? (balls / wickets).toFixed(1) : '–';
+                return (
+                  <div key={k} className="rounded border border-slate-800 p-2.5">
+                    <div className="mb-1 text-xs font-semibold uppercase text-slate-400">{k.replace('Overs', ' overs')}</div>
+                    <div className="flex justify-between"><span>Econ / SR</span><span>{econ} / {sr}</span></div>
+                    <div className="flex justify-between"><span>Wickets / Dots</span><span>{wickets} / {balls ? ((dots / balls) * 100).toFixed(0) : '–'}%</span></div>
+                    <div className="flex justify-between"><span>Boundaries / Balls</span><span>{boundaries} / {balls}{l.balls > 0 ? ` (+${l.balls})` : ''}</span></div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Attributes Grid */}
         <div className="grid gap-4 p-5 sm:grid-cols-3">
           <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-3.5">
@@ -163,6 +220,57 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
             </div>
           </div>
         </div>
+
+        {player.grooming && (
+          <div className="mx-5 mt-5 rounded-lg border border-slate-800 bg-slate-950/40 p-3.5">
+            <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+              Player Grooming
+            </h3>
+            <div className="grid gap-3 text-sm sm:grid-cols-3">
+              <div className="rounded border border-slate-800 p-2.5">
+                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Stage</div>
+                <div className={`font-bold ${player.grooming.stage === 'STAR' ? 'text-emerald-400' : player.grooming.stage === 'PROSPECT' ? 'text-amber-400' : 'text-sky-400'}`}>
+                  {player.grooming.stage}
+                </div>
+              </div>
+              <div className="rounded border border-slate-800 p-2.5">
+                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Potential Realized</div>
+                <div className="font-bold text-white">{player.grooming.potentialRealized}%</div>
+              </div>
+              <div className="rounded border border-slate-800 p-2.5">
+                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Seasons Tracked</div>
+                <div className="font-bold text-white">{player.grooming.seasonsTracked}</div>
+              </div>
+              <div className="rounded border border-slate-800 p-2.5">
+                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Matches Played</div>
+                <div className="font-bold text-white">{player.grooming.matchesPlayed}</div>
+              </div>
+              <div className="rounded border border-slate-800 p-2.5">
+                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Balls Faced / Bowled</div>
+                <div className="font-bold text-white">{player.grooming.ballsFaced} / {player.grooming.ballsBowled}</div>
+              </div>
+              <div className="rounded border border-slate-800 p-2.5">
+                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Clutch Balls</div>
+                <div className="font-bold text-white">{player.grooming.clutchBalls}</div>
+              </div>
+              {player.grooming.growthHistory.length > 0 && (
+                <div className="col-span-3 rounded border border-slate-800 p-2.5">
+                  <div className="mb-1 text-xs font-semibold uppercase text-slate-400">OVR Growth (recent seasons)</div>
+                  <div className="flex gap-1 text-xs">
+                    {player.grooming.growthHistory.map((ovr, i) => (
+                      <div key={i} className={`w-4 h-4 rounded flex items-center justify-center text-[10px] ${ovr >= 80 ? 'bg-emerald-500/20 text-emerald-400' : ovr >= 70 ? 'bg-sky-500/20 text-sky-400' : 'bg-slate-800 text-slate-400'}`}>{ovr}</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {player.grooming.ceilingReached && (
+                <div className="col-span-3 rounded bg-emerald-500/10 border border-emerald-500/30 p-2.5">
+                  <div className="text-xs text-emerald-400 font-semibold">Ceiling reached — potential fully realized.</div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,7 +1,26 @@
-import { GameState, MatchResult, Player, PlayerTrainingPlan, Team } from './types';
+import { GameState, MatchResult, Player, PlayerTrainingPlan, Team, TrainingFocus } from './types';
 import { SeededRNG } from './rng';
-import { getPlayerOverall } from './playerUtils';
+import { getPlayerOverall, isBowlerOption, isSpinStyle } from './playerUtils';
 import { gameEvents } from './eventBus';
+
+function addTrainingDelta(
+  player: Player,
+  group: 'batting' | 'bowling' | 'fielding' | 'mental' | 'physical',
+  field: string,
+  amount = 1,
+  max = 98
+): void {
+  const container = player[group] as unknown as Record<string, number>;
+  if (!(field in container)) return;
+  const before = container[field];
+  const after = Math.min(max, before + amount);
+  const gained = after - before;
+  if (gained <= 0) return;
+  container[field] = after;
+  if (!player.trainingDeltas) player.trainingDeltas = {};
+  const key = `${group}.${field}`;
+  player.trainingDeltas[key] = Math.min(15, (player.trainingDeltas[key] ?? 0) + gained);
+}
 
 const INJURY_TYPES: { type: string; severity: 'MINOR' | 'MODERATE' | 'SEVERE'; minDays: number; maxDays: number }[] = [
   { type: 'Hamstring Strain', severity: 'MINOR', minDays: 4, maxDays: 9 },
@@ -112,8 +131,8 @@ export function processDailyTeamCondition(state: GameState, rng: SeededRNG): str
         trainingGroundBonus;
 
       const growChance =
-        0.045 *
-        (roomToGrow > 0 ? 1 + roomToGrow * 0.04 : 0.15) *
+        0.085 *
+        (roomToGrow > 0 ? 1 + roomToGrow * 0.04 : 0.2) *
         ageFactor *
         intensityMult *
         coachBoost *
@@ -154,39 +173,101 @@ function applyFocusGrowth(
   fieldCoach: number,
   rng: SeededRNG
 ): void {
-  const inc = (val: number, max = 98) => Math.min(max, val + 1);
   switch (focus) {
     case 'BATTING_PACE':
-      if (rng.chance(0.5 + (batCoach - 65) * 0.005)) player.batting.vsPace = inc(player.batting.vsPace);
-      player.batting.timing = inc(player.batting.timing);
+      if (rng.chance(0.55 + (batCoach - 65) * 0.005)) addTrainingDelta(player, 'batting', 'vsPace', 1);
+      addTrainingDelta(player, 'batting', 'timing', 1);
       break;
     case 'BATTING_SPIN':
-      player.batting.vsSpin = inc(player.batting.vsSpin);
-      player.batting.temperament = inc(player.batting.temperament);
+      addTrainingDelta(player, 'batting', 'vsSpin', 1);
+      addTrainingDelta(player, 'batting', 'temperament', 1);
       break;
     case 'POWER_HITTING':
-      player.batting.power = inc(player.batting.power);
+      addTrainingDelta(player, 'batting', 'power', 1);
       break;
     case 'BOWLING_ACCURACY':
       if (player.bowlingStyle !== 'NONE') {
-        player.bowling.accuracy = inc(player.bowling.accuracy);
-        if (rng.chance(0.5 + (bowlCoach - 65) * 0.005)) player.bowling.variations = inc(player.bowling.variations);
+        addTrainingDelta(player, 'bowling', 'accuracy', 1);
+        if (rng.chance(0.5 + (bowlCoach - 65) * 0.005)) addTrainingDelta(player, 'bowling', 'variations', 1);
+      }
+      break;
+    case 'BOWLING_PACE_SEAM':
+      if (player.bowlingStyle !== 'NONE' && !isSpinStyle(player.bowlingStyle)) {
+        addTrainingDelta(player, 'bowling', 'swing', 1);
+        addTrainingDelta(player, 'bowling', 'seam', 1);
+        if (rng.chance(0.45 + (bowlCoach - 65) * 0.005)) addTrainingDelta(player, 'bowling', 'speed', 1);
+      }
+      break;
+    case 'BOWLING_SPIN_VARIATIONS':
+      if (player.bowlingStyle !== 'NONE' && isSpinStyle(player.bowlingStyle)) {
+        addTrainingDelta(player, 'bowling', 'spin', 1);
+        addTrainingDelta(player, 'bowling', 'variations', 1);
+      }
+      break;
+    case 'BOWLING_ALL_ROUND':
+      if (player.bowlingStyle !== 'NONE') {
+        addTrainingDelta(player, 'bowling', 'accuracy', 1);
+        addTrainingDelta(player, 'bowling', 'variations', 1);
+        if (isSpinStyle(player.bowlingStyle)) addTrainingDelta(player, 'bowling', 'spin', 1);
+        else addTrainingDelta(player, 'bowling', 'seam', 1);
       }
       break;
     case 'DEATH_BOWLING':
       if (player.bowlingStyle !== 'NONE') {
-        player.bowling.deathSkill = inc(player.bowling.deathSkill);
+        addTrainingDelta(player, 'bowling', 'deathSkill', 1);
+        if (rng.chance(0.45 + (bowlCoach - 65) * 0.005)) addTrainingDelta(player, 'bowling', 'accuracy', 1);
       }
       break;
     case 'FIELDING':
-      if (rng.chance(0.5 + (fieldCoach - 65) * 0.005)) player.fielding.catching = inc(player.fielding.catching);
-      player.fielding.ground = inc(player.fielding.ground);
+      if (rng.chance(0.55 + (fieldCoach - 65) * 0.005)) addTrainingDelta(player, 'fielding', 'catching', 1);
+      addTrainingDelta(player, 'fielding', 'ground', 1);
       break;
     case 'FITNESS':
-      player.physical.stamina = inc(player.physical.stamina);
+      addTrainingDelta(player, 'physical', 'stamina', 1);
       player.physical.fitness = Math.min(100, player.physical.fitness + 2);
       break;
   }
+}
+
+export function autoAssignBenchTraining(team: Team, players: Record<string, Player>): number {
+  let count = 0;
+  const xiSet = new Set([...team.playingXIIds, ...(team.batFirstXIIds ?? []), ...(team.bowlFirstXIIds ?? [])]);
+  for (const pid of team.squadIds) {
+    if (xiSet.has(pid)) continue;
+    const p = players[pid];
+    if (!p || p.injury) continue;
+
+    let focus: TrainingFocus = 'FITNESS';
+    if (p.fatigue > 60) {
+      focus = 'REST';
+    } else if (p.role === 'PACE_BOWLER') {
+      const minStat = Math.min(p.bowling.accuracy, p.bowling.deathSkill, p.bowling.seam);
+      focus =
+        minStat === p.bowling.deathSkill
+          ? 'DEATH_BOWLING'
+          : minStat === p.bowling.seam
+          ? 'BOWLING_PACE_SEAM'
+          : 'BOWLING_ALL_ROUND';
+    } else if (p.role === 'SPIN_BOWLER') {
+      const minStat = Math.min(p.bowling.accuracy, p.bowling.spin, p.bowling.variations);
+      focus = minStat === p.bowling.accuracy ? 'BOWLING_ACCURACY' : 'BOWLING_SPIN_VARIATIONS';
+    } else if (p.role === 'ALL_ROUNDER_PACE' || p.role === 'ALL_ROUNDER_SPIN') {
+      const batWeak = Math.min(p.batting.vsPace, p.batting.vsSpin, p.batting.power);
+      const bowlWeak = Math.min(p.bowling.accuracy, p.bowling.variations, p.bowling.deathSkill);
+      focus = bowlWeak < batWeak ? 'BOWLING_ALL_ROUND' : p.batting.power < p.batting.vsPace ? 'POWER_HITTING' : 'BATTING_PACE';
+    } else {
+      const minBat = Math.min(p.batting.vsPace, p.batting.vsSpin, p.batting.power);
+      focus = minBat === p.batting.vsSpin ? 'BATTING_SPIN' : minBat === p.batting.power ? 'POWER_HITTING' : 'BATTING_PACE';
+    }
+
+    team.trainingPlans[pid] = {
+      playerId: pid,
+      focus,
+      intensity: p.age <= 24 && p.fatigue < 35 ? 'HEAVY' : 'NORMAL',
+    };
+    count++;
+  }
+  return count;
 }
 
 export function applyPostMatchCondition(
@@ -234,6 +315,38 @@ export function applyPostMatchCondition(
     p.fatigue = Math.min(100, Number((p.fatigue + fatigueGain).toFixed(1)));
     p.morale = Math.max(20, Math.min(99, p.morale + (won ? rng.int(2, 5) : -rng.int(1, 4))));
     p.form = Math.max(20, Math.min(99, p.form + (won ? rng.int(1, 3) : -rng.int(0, 2))));
+
+    // Match confidence & grooming from actual match performance
+    if (matchResult) {
+      const batEntry = [...matchResult.innings1.batters, ...matchResult.innings2.batters].find((b) => b.playerId === pid);
+      const bowlEntry = [...matchResult.innings1.bowlers, ...matchResult.innings2.bowlers].find((bw) => bw.playerId === pid);
+
+      const goodInnings = batEntry && (batEntry.runs >= 35 || (batEntry.runs >= 25 && batEntry.balls <= 16));
+      const goodSpell =
+        bowlEntry &&
+        (bowlEntry.wickets >= 2 || (bowlEntry.balls >= 18 && bowlEntry.runs / (bowlEntry.balls / 6) <= 7.0));
+
+      if (goodInnings || goodSpell) {
+        p.form = Math.min(99, p.form + rng.int(4, 7));
+        p.morale = Math.min(99, p.morale + rng.int(3, 5));
+      }
+
+      // Experience & grooming for inexperienced / high-potential players who play matches
+      if (rng.chance(0.28)) {
+        addTrainingDelta(p, 'mental', rng.chance(0.5) ? 'composure' : 'consistency', 1);
+      }
+      const room = p.hidden.potential - getPlayerOverall(p);
+      const isProspect = p.careerStats.matches < 45 || p.age <= 24;
+      if (isProspect && room > 0 && rng.chance(0.32 + Math.min(0.25, room * 0.02))) {
+        if (isBowlerOption(p) && (bowlEntry?.balls ?? 0) >= 12) {
+          const stat = rng.pick(['accuracy', 'variations', 'deathSkill']);
+          addTrainingDelta(p, 'bowling', stat, 1);
+        } else if ((batEntry?.balls ?? 0) >= 6) {
+          const stat = rng.pick(['vsPace', 'vsSpin', 'timing', 'power']);
+          addTrainingDelta(p, 'batting', stat, 1);
+        }
+      }
+    }
 
     // Match injury risk (scales with high fatigue)
     const matchInjuryProb =
@@ -296,5 +409,63 @@ export function processOffSeasonProgression(state: GameState, rng: SeededRNG): s
       p.contract.yearsRemaining = 0;
     }
   }
+
+  // Off-season coaching: coaches identify and improve each player's weakest area
+  const userImprovements: string[] = [];
+  for (const team of Object.values(state.teams)) {
+    const batCoach = team.staff.find((s) => s.role === 'BATTING_COACH')?.rating ?? 70;
+    const bowlCoach = team.staff.find((s) => s.role === 'BOWLING_COACH')?.rating ?? 70;
+    const facilityBoost = team.facilities.trainingGround * 0.12;
+
+    for (const pid of team.squadIds) {
+      const p = state.players[pid];
+      if (!p || p.isRetired || p.age >= 35) continue;
+      const room = Math.max(0, p.hidden.potential - getPlayerOverall(p));
+      const gain = room >= 8 && batCoach + bowlCoach >= 150 ? 2 : 1;
+
+      if (p.role === 'PACE_BOWLER' || p.role === 'SPIN_BOWLER' || p.role === 'ALL_ROUNDER_PACE' || p.role === 'ALL_ROUNDER_SPIN') {
+        const bowlKeys = isSpinStyle(p.bowlingStyle)
+          ? (['accuracy', 'spin', 'variations', 'deathSkill'] as const)
+          : (['accuracy', 'seam', 'swing', 'deathSkill'] as const);
+        let weakestBowl: (typeof bowlKeys)[number] = bowlKeys[0];
+        for (const k of bowlKeys) {
+          if (p.bowling[k] < p.bowling[weakestBowl]) weakestBowl = k;
+        }
+        if (rng.chance(0.65 + facilityBoost)) {
+          addTrainingDelta(p, 'bowling', weakestBowl, gain);
+          if (team.id === state.userTeamId && userImprovements.length < 8) {
+            userImprovements.push(`${p.name} (+${gain} ${weakestBowl})`);
+          }
+        }
+      }
+
+      if (p.role !== 'PACE_BOWLER' && p.role !== 'SPIN_BOWLER') {
+        const batKeys = ['vsPace', 'vsSpin', 'power', 'timing', 'temperament'] as const;
+        let weakestBat: (typeof batKeys)[number] = batKeys[0];
+        for (const k of batKeys) {
+          if (p.batting[k] < p.batting[weakestBat]) weakestBat = k;
+        }
+        if (rng.chance(0.65 + facilityBoost)) {
+          addTrainingDelta(p, 'batting', weakestBat, gain);
+          if (team.id === state.userTeamId && userImprovements.length < 8) {
+            userImprovements.push(`${p.name} (+${gain} ${weakestBat})`);
+          }
+        }
+      }
+    }
+  }
+
+  if (userImprovements.length > 0) {
+    state.inbox.unshift({
+      id: `msg_offseason_coach_${state.clock.seasonNumber}`,
+      day: state.clock.day,
+      seasonNumber: state.clock.seasonNumber,
+      category: 'SCOUTING',
+      title: 'Off-Season Coaching Report',
+      body: `Coaches targeted weak areas over the off-season: ${userImprovements.join(', ')}.`,
+      isRead: false,
+    });
+  }
+
   return retiredNames;
 }
