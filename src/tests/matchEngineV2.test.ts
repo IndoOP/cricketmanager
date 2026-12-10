@@ -4,7 +4,9 @@ import { createInitialDatabase } from '../data/dbLoader';
 import {
   LiveMatchState,
   MatchInput,
+  applyUserImpactSub,
   getEligibleLiveBowlers,
+  hasUsedImpact,
   initLiveMatch,
   prepareMatch,
   selectNextLiveBatter,
@@ -15,6 +17,7 @@ import { fieldEffect, phaseOf, regionName } from '../engine/ballModel';
 import { generateConditions, liveConditions, derivePitchProfile } from '../engine/conditions';
 import { resourcePct, revisedTarget, team1Resources, winProbabilityBatFirst } from '../engine/dls';
 import { RainEvent } from '../engine/types';
+import { isBowlerOption } from '../engine/playerUtils';
 import { applyMatchResultToState, createNewGame } from '../engine/seasonEngine';
 
 function makeInput(seed: number, venueId = 'ven_wankhede', stage: MatchInput['stage'] = 'LEAGUE'): MatchInput {
@@ -389,6 +392,58 @@ describe('Results, win probability and reports', () => {
       }
     }
     expect(used).toBeGreaterThan(10);
+  });
+
+  it("the opposition's impact player never blocks the user's in the 2nd innings", () => {
+    let batChecked = 0;
+    let bowlChecked = 0;
+    for (let seed = 700; seed < 800 && (batChecked < 2 || bowlChecked < 2); seed++) {
+      const input = makeInput(seed);
+      const teams = { [input.homeTeam.id]: input.homeTeam, [input.awayTeam.id]: input.awayTeam };
+      let live = initLiveMatch(input);
+      while (live.currentInnings === 1 && !live.finishedResult) live = stepLiveBall(live, teams, input.players, input.venue, '');
+      const inn2 = live.innings2;
+      if (!inn2 || live.finishedResult) continue;
+      const used = Object.keys(live.impact);
+      if (used.length !== 1) continue; // we want: exactly one side (the AI) has used its impact player
+      const aiId = used[0];
+      const userId = aiId === inn2.battingTeamId ? inn2.bowlingTeamId : inn2.battingTeamId;
+      expect(inn2.impactPlayerUsedId).toBeDefined(); // the innings DOES carry an impact sub: the AI's
+      expect(hasUsedImpact(live, userId)).toBe(false);
+
+      const team = teams[userId];
+      const firstBat = userId === live.innings1.battingTeamId;
+      const benchIds = (firstBat ? team.batFirstImpactIds : team.bowlFirstImpactIds) ?? team.impactPlayerIds;
+      const userBatting = userId === inn2.battingTeamId;
+      const xi = userBatting ? inn2.batOrderIds : inn2.bowlXIIds;
+      const sub = benchIds.map((id) => input.players[id]).find((p) => p && !xi.includes(p.id));
+      if (!sub) continue;
+      const replaced = [...xi].reverse().find((id) => id !== team.wicketkeeperId)!;
+
+      const ok = applyUserImpactSub(live, userId, sub.id, replaced, input.players);
+      expect(ok).toBe(true);
+      expect(hasUsedImpact(live, userId)).toBe(true);
+      expect(live.userImpactSub).toEqual({ subId: sub.id, replacedId: replaced });
+      expect(live.impact[aiId]).toBeDefined(); // the opposition's record is untouched
+      if (userBatting) {
+        expect(inn2.batOrderIds).toContain(sub.id);
+        batChecked++;
+      } else {
+        expect(inn2.bowlXIIds).toContain(sub.id);
+        expect(inn2.bowlXIIds).not.toContain(replaced);
+        // A pure batter joins the XI as a fielder only: he is never added to the bowling attack.
+        if (!isBowlerOption(sub)) expect(inn2.bowlerStats[sub.id]).toBeUndefined();
+        else expect(inn2.bowlerStats[sub.id]).toBeDefined();
+        bowlChecked++;
+      }
+      // A second attempt is refused.
+      expect(applyUserImpactSub(live, userId, sub.id, replaced, input.players)).toBe(false);
+      // The match still completes cleanly.
+      let guard = 0;
+      while (!live.finishedResult && guard++ < 1500) live = stepLiveBall(live, teams, input.players, input.venue, '');
+      expect(live.finishedResult).not.toBeNull();
+    }
+    expect(batChecked + bowlChecked).toBeGreaterThan(0);
   });
 
   it('live play: a user bowling side is asked to choose a bowler every over', () => {

@@ -823,6 +823,17 @@ export interface AuctionState {
   soldLog: { playerId: string; teamId: string; priceCr: number; viaRtm?: boolean }[];
   awaitingRtmTeamId: string | null;
   teamTargets?: Record<string, string[]>;
+  // ---- market model (v2) ----
+  /** Rating distribution of the pool at the start of the auction (prices are set by standing in the pool). */
+  poolStats?: { mean: number; sd: number };
+  /** Self-calibrating price level: money available / value on offer. >1 means money chases players. */
+  marketFactor?: number;
+  /** Average discretionary purse per open squad slot across all teams. */
+  marketPursePerSlot?: number;
+  /** Lots sold or passed since the market factor was last refreshed. */
+  lotsSinceRefresh?: number;
+  /** Each team's private valuation for the lot currently on the block (Cr). Stable for the whole lot. */
+  lotValues?: Record<string, number>;
 }
 
 // Trade & Message Types

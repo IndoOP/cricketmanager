@@ -19,6 +19,7 @@ import {
   getAvailableNextBatters,
   selectNextLiveBatter,
   applyUserImpactSub,
+  hasUsedImpact,
   initLiveMatch,
   LiveInningsState,
   prepareMatch,
@@ -51,6 +52,8 @@ export const MatchCenterScreen: React.FC = () => {
   const [scorecardTab, setScorecardTab] = useState<1 | 2>(1);
   const [batterCountdown, setBatterCountdown] = useState(5);
   const [pendingImpactSubId, setPendingImpactSubId] = useState<string | null>(null);
+  const [impactNote, setImpactNote] = useState<string | null>(null);
+  const [breakPausedFor, setBreakPausedFor] = useState<string | null>(null);
   const [tossChoice, setTossChoice] = useState<'BAT' | 'BOWL' | null>(null);
 
   const fixture =
@@ -143,6 +146,20 @@ export const MatchCenterScreen: React.FC = () => {
   useEffect(() => {
     setTossChoice(null);
   }, [fixture?.id]);
+
+  // Innings break: pause auto-play once so the manager can use the Impact Player before the chase starts.
+  useEffect(() => {
+    if (!isPlaying || !live || !game || live.finishedResult) return;
+    if (live.currentInnings !== 2 || !live.innings2 || live.innings2.legalBalls > 0) return;
+    if (breakPausedFor === live.matchId) return;
+    const userInMatch = live.homeTeamId === game.userTeamId || live.awayTeamId === game.userTeamId;
+    const ut = game.teams[game.userTeamId];
+    const hasBench = ((live.innings1.battingTeamId === game.userTeamId ? ut.batFirstImpactIds : ut.bowlFirstImpactIds) ?? ut.impactPlayerIds).length > 0;
+    if (userInMatch && hasBench && !live.userImpactSub && !hasUsedImpact(live, game.userTeamId)) {
+      setIsPlaying(false);
+      setBreakPausedFor(live.matchId);
+    }
+  }, [isPlaying, live, game, breakPausedFor, setIsPlaying]);
 
   if (!game || !fixture) {
     return (
@@ -247,20 +264,18 @@ export const MatchCenterScreen: React.FC = () => {
     setLive({ ...live, liveBattingApproach: approach });
   };
 
-  const userUsedImpactInMatch = Boolean(
-    live &&
-      (live.userImpactSub ||
-        (live.innings1.battingTeamId === game.userTeamId && live.innings1.impactPlayerUsedId) ||
-        (live.innings1.bowlingTeamId === game.userTeamId && live.innings1.impactPlayerUsedId) ||
-        (live.innings2 &&
-          ((live.innings2.battingTeamId === game.userTeamId && live.innings2.impactPlayerUsedId) ||
-            (live.innings2.bowlingTeamId === game.userTeamId && live.innings2.impactPlayerUsedId))))
-  );
+  // Tracked per team: the opposition using its impact player must never hide ours.
+  const userUsedImpactInMatch = Boolean(live && (live.userImpactSub || hasUsedImpact(live, game.userTeamId)));
 
   const handleConfirmImpactSub = (replacedId: string) => {
     if (!live || !pendingImpactSubId || userUsedImpactInMatch) return;
     const next = structuredClone(live);
-    applyUserImpactSub(next, game.userTeamId, pendingImpactSubId, replacedId);
+    const ok = applyUserImpactSub(next, game.userTeamId, pendingImpactSubId, replacedId, game.players);
+    if (!ok) {
+      setImpactNote("That swap isn't possible right now (e.g. a batter at the crease or the bowler mid-over). Pick someone else.");
+      return;
+    }
+    setImpactNote(null);
     setLive(next);
     setPendingImpactSubId(null);
   };
@@ -856,6 +871,13 @@ export const MatchCenterScreen: React.FC = () => {
               </div>
             </div>
 
+            {live.currentInnings === 2 && live.innings2 && live.innings2.legalBalls === 0 && !live.finishedResult && (isUserBatting || isUserBowling) && !userUsedImpactInMatch && benchSubs.length > 0 && !pendingImpactSubId && (
+              <div className="border-t border-indigo-500/30 bg-indigo-500/10 px-4 py-2 text-xs text-indigo-200">
+                <span className="font-black uppercase tracking-wide text-indigo-300">Innings break · </span>
+                You still have your Impact Player: choose <span className="font-bold">⚡ Bring Impact Player</span> above before the chase begins.
+              </div>
+            )}
+
             {/* Impact Player Replacement Selection */}
             {pendingImpactSubId && activeInn && (isUserBatting || isUserBowling) && !userUsedImpactInMatch && (
               <div className="border-t border-indigo-500/40 bg-indigo-500/10 p-4 animate-slide-up">
@@ -864,12 +886,16 @@ export const MatchCenterScreen: React.FC = () => {
                     ⚡ Bring in {game.players[pendingImpactSubId]?.name} — Choose Player to Replace
                   </span>
                   <button
-                    onClick={() => setPendingImpactSubId(null)}
+                    onClick={() => {
+                      setPendingImpactSubId(null);
+                      setImpactNote(null);
+                    }}
                     className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-800"
                   >
                     Cancel
                   </button>
                 </div>
+                {impactNote && <div className="mb-2 text-[11px] font-semibold text-amber-300">{impactNote}</div>}
                 <div className="flex flex-wrap gap-2">
                   {(isUserBatting
                     ? activeInn.batOrderIds.filter(

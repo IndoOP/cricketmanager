@@ -95,80 +95,205 @@ export function buildAiAuctionTargetPlans(state: GameState, includeUser = false)
   return plans;
 }
 
+// ---------------------------------------------------------------------------
+// Market model
+// ---------------------------------------------------------------------------
+//
+// Prices are set by a player's STANDING IN THE POOL (ratings are compressed, so an absolute rating curve
+// misprices everyone), scaled by a self-calibrating market factor (money available / value on offer), and
+// then bent by each franchise's own needs, strategy and budget. Each team's valuation for a lot is drawn
+// once, when the player goes on the block, so it cannot flicker from tick to tick.
+
+/** Market tuning knobs (calibrated with scripts/auctionAudit.ts). */
+export const AUCTION_TUNING = {
+  /** Slots per team the market expects to be filled with real (non-filler) buys. */
+  targetSquad: 21,
+  /** Price curve: value = base * exp(slope * z) where z is standing in the pool. */
+  base: 0.85,
+  slope: 0.78,
+  /** Share of discretionary purse one player may take (squad < 10 / < 16 / fuller). */
+  shareCap: [0.3, 0.4, 0.55] as [number, number, number],
+  /** Maximum extra willingness from a long bidding war. */
+  maxHeat: 0.1,
+  /** Rich teams skip players worth less than this fraction of their money per open slot (keeps slots for quality). */
+  slotDiscipline: 0.35,
+};
+const FILLER_COST_CR = 0.3;
+
+/** Deterministic pseudo-random number in [0, 1) from a few strings: the same franchise always rates a player the same way. */
+function stableNoise(a: string, b: string, salt: number): number {
+  let h = 2166136261 ^ salt;
+  const str = `${a}|${b}`;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 13;
+  h = Math.imul(h, 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+export function computePoolStats(pool: Player[]): { mean: number; sd: number } {
+  const ovrs = pool.map(getPlayerOverall).sort((x, y) => y - x).slice(0, 200);
+  if (ovrs.length === 0) return { mean: 66, sd: 4 };
+  const mean = ovrs.reduce((x, y) => x + y, 0) / ovrs.length;
+  const sd = Math.sqrt(ovrs.reduce((x, y) => x + (y - mean) ** 2, 0) / ovrs.length);
+  return { mean, sd: Math.max(2, sd) };
+}
+
+/** Price (Cr) a player is worth at market factor 1, from where he stands in the pool. */
+export function intrinsicValue(player: Player, stats: { mean: number; sd: number }): number {
+  const z = (getPlayerOverall(player) - stats.mean) / stats.sd;
+  return Math.min(30, AUCTION_TUNING.base * Math.exp(AUCTION_TUNING.slope * z));
+}
+
+function discretionaryPurse(team: Team): number {
+  const reserve = Math.max(0, MIN_SQUAD_SIZE - team.squadIds.length) * FILLER_COST_CR;
+  return Math.max(0, team.finances.purseRemainingCr - reserve);
+}
+
+/**
+ * Re-balance the price level to the money that is actually left. If teams are flush relative to the quality still
+ * on offer, prices rise; if purses are thin, they fall. This is what makes teams spend their purses realistically.
+ */
+export function refreshMarket(state: GameState): void {
+  const a = state.auction;
+  const stats = a.poolStats ?? { mean: 66, sd: 4 };
+  let money = 0;
+  let slots = 0;
+  for (const t of Object.values(state.teams)) {
+    const need = Math.max(0, Math.min(AUCTION_TUNING.targetSquad, MAX_SQUAD_SIZE) - t.squadIds.length);
+    slots += need;
+    money += discretionaryPurse(t);
+  }
+  // Overseas places are capped, so only that many overseas players can ever be bought: don't count the rest as demand.
+  let overseasRoom = 0;
+  for (const t of Object.values(state.teams)) {
+    overseasRoom += Math.max(0, MAX_OVERSEAS - t.squadIds.filter((id) => state.players[id]?.isOverseas).length);
+  }
+  const ids = a.currentPlayerId ? [a.currentPlayerId, ...a.playerQueue] : [...a.playerQueue];
+  const ranked = ids
+    .map((id) => state.players[id])
+    .filter(Boolean)
+    .map((p) => ({ v: intrinsicValue(p, stats), os: p.isOverseas }))
+    .sort((x, y) => y.v - x.v);
+  let demand = 0;
+  let counted = 0;
+  let osCounted = 0;
+  for (const r of ranked) {
+    if (counted >= Math.max(1, slots)) break;
+    if (r.os) {
+      if (osCounted >= overseasRoom) continue;
+      osCounted++;
+    }
+    demand += r.v;
+    counted++;
+  }
+  a.marketFactor = Number(Math.max(0.5, Math.min(3.5, money / Math.max(1e-6, demand))).toFixed(3));
+  a.marketPursePerSlot = Number((money / Math.max(1, slots)).toFixed(3));
+  a.lotsSinceRefresh = 0;
+}
+
 export function evaluatePlayerAuctionValue(
   team: Team,
   player: Player,
   players: Record<string, Player>,
-  rng: SeededRNG,
+  _rng?: SeededRNG,
   auction?: AuctionState
 ): number {
   const ovr = getPlayerOverall(player);
-  const baseValue = Math.max(0.2, Math.pow(Math.max(0, ovr - 56) / 10, 2.05) * 1.15);
+  const stats = auction?.poolStats ?? { mean: 66, sd: 4 };
+  let value = intrinsicValue(player, stats) * (auction?.marketFactor ?? 1.25);
 
   let mult = 1.0;
   // Age curve
-  if (player.age <= 24) mult *= 1.15;
-  else if (player.age >= 33) mult *= 0.78;
+  if (player.age <= 24) mult *= 1.12;
+  else if (player.age >= 33) mult *= 0.8;
 
   // Strategy profile
-  if (team.aiStrategy === 'BUY_STARS' && ovr >= 82) mult *= 1.25;
-  if (team.aiStrategy === 'VALUE_HUNTER' && ovr >= 78) mult *= 0.85;
-  if (team.aiStrategy === 'YOUTH_FOCUS' && player.age <= 23) mult *= 1.25;
-  if (team.aiStrategy === 'BOWLING_HEAVY' && (player.role === 'PACE_BOWLER' || player.role === 'SPIN_BOWLER')) {
-    mult *= 1.2;
-  }
+  if (team.aiStrategy === 'BUY_STARS' && ovr >= stats.mean + 2 * stats.sd * 0.75) mult *= 1.22;
+  if (team.aiStrategy === 'VALUE_HUNTER' && ovr >= stats.mean + 2 * stats.sd * 0.75) mult *= 0.88;
+  if (team.aiStrategy === 'YOUTH_FOCUS' && player.age <= 23) mult *= 1.22;
+  if (team.aiStrategy === 'BOWLING_HEAVY' && (player.role === 'PACE_BOWLER' || player.role === 'SPIN_BOWLER')) mult *= 1.18;
 
-  // Positional need & squad-hole aggression
+  // Positional need
   const squad = team.squadIds.map((id) => players[id]).filter(Boolean);
   const sameRoleCount = squad.filter((p) => p.role === player.role).length;
   const wkCount = squad.filter((p) => p.role === 'WICKETKEEPER').length;
   const bowlerCount = squad.filter(isBowlerOption).length;
+  const goodEnough = ovr >= stats.mean - 0.5 * stats.sd;
 
-  if (player.role === 'WICKETKEEPER' && wkCount === 0 && ovr >= 68) {
-    mult *= 1.48;
-  } else if (isBowlerOption(player) && bowlerCount < 5 && ovr >= 68) {
-    mult *= 1.38;
-  } else if (sameRoleCount === 0) {
-    mult *= 1.30;
-  } else if (sameRoleCount === 1 && ovr >= 74) {
-    mult *= 1.12;
-  } else if (sameRoleCount >= 3) {
-    mult *= 0.62;
+  if (player.role === 'WICKETKEEPER' && wkCount === 0 && goodEnough) mult *= 1.4;
+  else if (isBowlerOption(player) && bowlerCount < 5 && goodEnough) mult *= 1.3;
+  else if (sameRoleCount === 0) mult *= 1.22;
+  else if (sameRoleCount === 1 && ovr >= stats.mean) mult *= 1.1;
+  else if (sameRoleCount >= 3) mult *= 0.65;
+
+  // Overseas slots are precious: don't burn one on a marginal player
+  if (player.isOverseas) {
+    const os = squad.filter((p) => p.isOverseas).length;
+    if (os >= MAX_OVERSEAS - 2 && ovr < stats.mean + stats.sd) mult *= 0.6;
   }
 
-  // Scarcity boost when few quality players of this role remain in queue
-  if (auction && ovr >= 74) {
-    const qualityLeft = auction.playerQueue
-      .map((id) => players[id])
-      .filter((p) => p && p.role === player.role && getPlayerOverall(p) >= 74).length;
-    if (qualityLeft <= 3 && sameRoleCount < 2) {
-      mult *= 1.18;
+  // Scarcity boost when few quality players of this role remain in the queue
+  if (auction) {
+    const strong = stats.mean + 0.7 * stats.sd;
+    if (ovr >= strong) {
+      const qualityLeft = auction.playerQueue
+        .map((id) => players[id])
+        .filter((p) => p && p.role === player.role && getPlayerOverall(p) >= strong).length;
+      if (qualityLeft <= 3 && sameRoleCount < 2) mult *= 1.15;
     }
   }
 
-  // Target-list awareness across entire auction queue
+  // Target-list awareness across the whole queue
   const targets = auction?.teamTargets?.[team.id];
   if (targets && targets.length > 0 && auction) {
-    if (targets.includes(player.id)) {
-      mult *= 1.28; // High conviction on planned target
-    } else {
+    if (targets.includes(player.id)) mult *= 1.25;
+    else {
       const remainingTargets = targets.filter((tid) => auction.playerQueue.includes(tid)).length;
-      if (remainingTargets >= 3 && squad.length >= 10) {
-        mult *= 0.72; // Save purse for upcoming planned targets
-      }
+      if (remainingTargets >= 3 && squad.length >= 10) mult *= 0.78;
     }
   }
 
-  // Budget-per-remaining-slot comfort so teams spend purse competitively instead of hoarding
-  const slotsRemaining = Math.max(1, MIN_SQUAD_SIZE - squad.length);
-  const pursePerSlot = team.finances.purseRemainingCr / slotsRemaining;
-  const purseFactor = Math.min(1.55, Math.max(0.55, pursePerSlot / 4.2));
-  mult *= purseFactor;
+  // Liquidity: a team with more money per open slot than the market average spends more freely, and vice versa
+  const slotsOpen = Math.max(1, Math.min(AUCTION_TUNING.targetSquad, MAX_SQUAD_SIZE) - squad.length);
+  const disc = discretionaryPurse(team);
+  const marketPerSlot = auction?.marketPursePerSlot ?? 4;
+  const liquidity = Math.min(1.45, Math.max(0.7, Math.sqrt(disc / slotsOpen / Math.max(0.5, marketPerSlot))));
+  mult *= liquidity;
 
-  // Organic bidding-war noise
-  mult *= rng.float(0.88, 1.20);
+  // This franchise's own taste (stable for the whole auction: it is not re-rolled every bid)
+  const taste = 0.9 + 0.22 * stableNoise(team.id, player.id, 17);
+  value *= mult * taste;
 
-  return Number(Math.max(player.basePriceCr, Math.min(25.0, baseValue * mult)).toFixed(2));
+  // Nobody puts the whole purse on one player; the cap loosens as the squad fills up
+  const shareCap = squad.length < 10 ? AUCTION_TUNING.shareCap[0] : squad.length < 16 ? AUCTION_TUNING.shareCap[1] : AUCTION_TUNING.shareCap[2];
+  value = Math.min(value, disc * shareCap);
+
+  // A team that still needs bodies will always pay base price for a useful player...
+  if (squad.length < MIN_SQUAD_SIZE - 2 && goodEnough) value = Math.max(value, player.basePriceCr);
+
+  // ...but a well-funded team keeps its last slots open for quality instead of filling them with cheap players early.
+  const openToMax = Math.max(1, MAX_SQUAD_SIZE - squad.length);
+  const moneyPerSlot = disc / openToMax;
+  if (squad.length >= MIN_SQUAD_SIZE - 4 && value < moneyPerSlot * AUCTION_TUNING.slotDiscipline) value = 0;
+
+  return Number(Math.max(0, Math.min(26, value)).toFixed(2));
+}
+
+/** Every team's private valuation for the lot now on the block. */
+export function computeLotValues(state: GameState): Record<string, number> {
+  const a = state.auction;
+  const out: Record<string, number> = {};
+  const player = a.currentPlayerId ? state.players[a.currentPlayerId] : null;
+  if (!player) return out;
+  for (const team of Object.values(state.teams)) {
+    out[team.id] = evaluatePlayerAuctionValue(team, player, state.players, undefined, a);
+  }
+  a.lotValues = out;
+  return out;
 }
 
 export function prepareRetentionPhase(state: GameState, type: 'MEGA' | 'MINI'): void {
@@ -215,12 +340,12 @@ export function toggleUserRetention(state: GameState, playerId: string): { ok: b
   return { ok: true };
 }
 
-export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededRNG): void {
+export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededRNG, autoRetainUser = false): void {
   const auction = state.auction;
 
-  // AI teams pick their retentions
+  // AI teams pick their retentions (and the user's team too, when auto-completing without having chosen any)
   for (const team of Object.values(state.teams)) {
-    if (team.id !== state.userTeamId) {
+    if (team.id !== state.userTeamId || autoRetainUser) {
       if (auction.type === 'MINI') {
         auction.retainedByTeam[team.id] = [...team.squadIds];
       } else {
@@ -287,6 +412,8 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
   }
 
   auction.playerQueue = orderedQueue.slice(0, 500);
+  auction.poolStats = computePoolStats(auction.playerQueue.map((id) => state.players[id]).filter(Boolean));
+  refreshMarket(state);
   auction.teamTargets = buildAiAuctionTargetPlans(state);
   auction.phase = 'LIVE';
   advanceToNextAuctionPlayer(state);
@@ -296,9 +423,21 @@ export function advanceToNextAuctionPlayer(state: GameState): void {
   const auction = state.auction;
   if (auction.playerQueue.length === 0) {
     if (auction.phase === 'LIVE' && auction.unsoldPool.length > 0) {
+      // Accelerated round: re-offer unsold players that at least one franchise could still legally sign, best first.
       auction.phase = 'ACCELERATED';
-      auction.playerQueue = auction.unsoldPool.slice(0, 35);
+      const teams = Object.values(state.teams);
+      const sellable = auction.unsoldPool
+        .map((id) => state.players[id])
+        .filter((p) => p && teams.some((t) => canTeamBid(t, p, p.basePriceCr, state.players)))
+        .sort((a, b) => getPlayerOverall(b) - getPlayerOverall(a))
+        .slice(0, 120);
+      auction.playerQueue = sellable.map((p) => p.id);
       auction.unsoldPool = [];
+      if (auction.playerQueue.length === 0) {
+        completeAuction(state);
+        return;
+      }
+      refreshMarket(state);
     } else {
       completeAuction(state);
       return;
@@ -319,6 +458,10 @@ export function advanceToNextAuctionPlayer(state: GameState): void {
   auction.passedTeamIds = [];
   auction.timerSeconds = 10;
   auction.awaitingRtmTeamId = null;
+
+  auction.lotsSinceRefresh = (auction.lotsSinceRefresh ?? 0) + 1;
+  if (auction.marketFactor === undefined || auction.lotsSinceRefresh >= 10) refreshMarket(state);
+  computeLotValues(state);
 }
 
 export function placeAuctionBid(state: GameState, teamId: string): boolean {
@@ -371,16 +514,24 @@ export function stepAiAuctionTick(
       canTeamBid(t, player, nextAmount, state.players)
   );
 
-  const interested: Team[] = [];
+  // Each team's valuation is fixed for the lot; a long bidding war adds a little heat (never more than +10%).
+  const values = auction.lotValues ?? computeLotValues(state);
+  const heat = Math.min(AUCTION_TUNING.maxHeat, 0.012 * Math.max(0, auction.bidHistory.length - 5));
+
+  const interested: { team: Team; weight: number }[] = [];
   for (const t of aiTeams) {
-    const val = evaluatePlayerAuctionValue(t, player, state.players, rng, auction);
-    if (nextAmount <= val) {
-      interested.push(t);
+    const ceiling = (values[t.id] ?? 0) * (1 + heat);
+    if (nextAmount <= ceiling) {
+      // Teams with the most headroom are the most eager to raise the paddle.
+      interested.push({ team: t, weight: Math.max(0.05, (ceiling - nextAmount) / Math.max(0.2, nextAmount) + 0.08) });
     }
   }
 
   if (interested.length > 0) {
-    const bidder = rng.pick(interested);
+    const bidder = rng.weightedPick(
+      interested.map((i) => i.team),
+      interested.map((i) => i.weight)
+    );
     placeAuctionBid(state, bidder.id);
     return 'BID';
   }
@@ -405,7 +556,7 @@ export function skipAndSimulateCurrentLot(state: GameState, rng: SeededRNG): 'SO
   userPassCurrentLot(state);
   const startPlayerId = state.auction.currentPlayerId;
   let safety = 0;
-  while (state.auction.currentPlayerId === startPlayerId && safety < 200) {
+  while (state.auction.currentPlayerId === startPlayerId && safety < 600) {
     safety++;
     const res = stepAiAuctionTick(state, rng);
     if (res === 'SOLD' || res === 'UNSOLD') {
@@ -481,10 +632,13 @@ export function resolveCurrentAuctionLot(state: GameState): 'SOLD' | 'UNSOLD' {
 export function fastForwardAuction(state: GameState, rng: SeededRNG): void {
   let safety = 0;
   let userPlanBuilt = false;
-  while (state.auction.isActive && state.auction.phase !== 'COMPLETED' && safety < 5000) {
+  while (state.auction.isActive && state.auction.phase !== 'COMPLETED' && safety < 120000) {
     safety++;
     if (state.auction.phase === 'RETENTION') {
-      finalizeRetentionsAndStartAuction(state, rng);
+      // Auto-complete: a manager who has not chosen retentions gets the same sensible default as the AI franchises,
+      // instead of silently losing the whole squad. Any retentions the user did choose are honoured.
+      const userChose = (state.auction.retainedByTeam[state.userTeamId] ?? []).length > 0;
+      finalizeRetentionsAndStartAuction(state, rng, state.auction.type === 'MEGA' && !userChose);
       state.auction.teamTargets = buildAiAuctionTargetPlans(state, true);
       userPlanBuilt = true;
       continue;

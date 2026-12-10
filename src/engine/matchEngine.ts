@@ -380,7 +380,13 @@ function createLiveInnings(a: {
 }
 
 /** Replace a player by an impact sub in an innings that is already under way. Returns false if not possible right now. */
-function applyImpactSwap(inn: LiveInningsState, teamId: string, subId: string, replacedId: string): boolean {
+function applyImpactSwap(
+  inn: LiveInningsState,
+  teamId: string,
+  subId: string,
+  replacedId: string,
+  players?: Record<string, Player>
+): boolean {
   if (inn.battingTeamId === teamId) {
     if (replacedId === inn.strikerId || replacedId === inn.nonStrikerId) return false;
     const st = inn.batterStats[replacedId];
@@ -399,8 +405,14 @@ function applyImpactSwap(inn: LiveInningsState, teamId: string, subId: string, r
     if (idx < 0 || inn.bowlXIIds.includes(subId)) return false;
     inn.bowlXIIds[idx] = subId;
     inn.subbedOutIds.push(replacedId);
-    inn.bowlerStats[subId] = { balls: 0, runs: 0, wickets: 0, maidens: 0, wides: 0, noBalls: 0 };
-    if (replacedId === inn.currentBowlerId) inn.currentBowlerId = subId;
+    // Only a genuine bowling option joins the attack; a specialist batter is just a fielder.
+    const sub = players?.[subId];
+    const canBowl = !players || (sub !== undefined && isBowlerOption(sub));
+    if (canBowl) inn.bowlerStats[subId] = { balls: 0, runs: 0, wickets: 0, maidens: 0, wides: 0, noBalls: 0 };
+    if (replacedId === inn.currentBowlerId) {
+      if (!canBowl) return false;
+      inn.currentBowlerId = subId;
+    }
   } else return false;
   inn.impactPlayerUsedId = subId;
   inn.impactPlayerReplacedId = replacedId;
@@ -612,14 +624,30 @@ export function selectNextLiveBatter(live: LiveMatchState, batterId?: string): v
   live.dismissedBatterId = undefined;
 }
 
-/** The user's impact substitution. Applies to the current innings now and to the other innings when it starts. */
-export function applyUserImpactSub(live: LiveMatchState, userTeamId: string, subId: string, replacedId: string): void {
-  if (live.userImpactSub || live.impact[userTeamId]) return;
+/**
+ * The user's impact substitution. Applies to the current innings now and to the other innings when it starts.
+ * Whether it has been used is tracked per TEAM (live.impact), never per innings, so the opposition's substitution
+ * can never hide your option. Returns false if the swap isn't possible right now (e.g. replacing a batter at the crease).
+ */
+export function applyUserImpactSub(
+  live: LiveMatchState,
+  userTeamId: string,
+  subId: string,
+  replacedId: string,
+  players?: Record<string, Player>
+): boolean {
+  if (live.userImpactSub || live.impact[userTeamId]) return false;
   const inn = live.currentInnings === 1 ? live.innings1 : live.innings2;
-  if (!inn) return;
-  if (!applyImpactSwap(inn, userTeamId, subId, replacedId)) return;
+  if (!inn) return false;
+  if (!applyImpactSwap(inn, userTeamId, subId, replacedId, players)) return false;
   live.userImpactSub = { subId, replacedId };
   live.impact[userTeamId] = { subId, replacedId };
+  return true;
+}
+
+/** Has this team already used its impact player in this match? */
+export function hasUsedImpact(live: LiveMatchState, teamId: string): boolean {
+  return Boolean(live.impact[teamId]);
 }
 
 // ---------------------------------------------------------------------------
@@ -791,7 +819,7 @@ function startSecondInnings(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): voi
     const plan = resolveTeamXIForToss(team, role === 'BOWL', ctx.players);
     const xi = role === 'BAT' ? inn2.batOrderIds : inn2.bowlXIIds;
     const pick = planImpact(role, xi, plan.impactIds, team.wicketkeeperId, ctx.players);
-    if (pick && applyImpactSwap(inn2, team.id, pick.subId, pick.replacedId)) {
+    if (pick && applyImpactSwap(inn2, team.id, pick.subId, pick.replacedId, ctx.players)) {
       live.impact[team.id] = pick;
       if (role === 'BOWL') inn2.currentBowlerId = pickBowler(inn2, 0, team, ctx.players[inn2.strikerId], ctx.players, live.conditions, rng);
     }
@@ -1024,7 +1052,7 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
     if (!so && inn.inningsNum === 1 && inn.battingTeamId !== ctx.userTeamId && !live.impact[inn.battingTeamId] && inn.over >= 8 && inn.wickets >= 4) {
       const plan = resolveTeamXIForToss(battingTeam, true, ctx.players);
       const pick = planImpact('BAT', inn.batOrderIds, plan.impactIds, battingTeam.wicketkeeperId, ctx.players);
-      if (pick && applyImpactSwap(inn, inn.battingTeamId, pick.subId, pick.replacedId)) live.impact[inn.battingTeamId] = pick;
+      if (pick && applyImpactSwap(inn, inn.battingTeamId, pick.subId, pick.replacedId, ctx.players)) live.impact[inn.battingTeamId] = pick;
     }
 
     if (inn.over < inn.scheduledOvers && inn.wickets < inn.maxWickets) {
