@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Trophy, Calendar, BarChart3, FileText } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
 import { sortStandings } from '../../engine/seasonEngine';
+import { Card, ScorebugTag } from '../components/kit';
 
 export const FixturesStandingsScreen: React.FC = () => {
   const { game, setActiveMatchFixtureId, setActiveTab, setSelectedPlayerId } = useGameStore();
@@ -102,6 +103,60 @@ export const FixturesStandingsScreen: React.FC = () => {
               </tbody>
             </table>
           </div>
+
+          {/* Standings & NRR Race Chart */}
+          <Card className="p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ScorebugTag>RACE</ScorebugTag>
+                <h3 className="font-display text-base font-bold uppercase tracking-wider text-white">
+                  Standings &amp; NRR Race
+                </h3>
+              </div>
+              <span className="text-xs text-slate-400">Top 4 qualify for Playoffs</span>
+            </div>
+            <div className="space-y-2">
+              {(() => {
+                const maxPts = Math.max(4, ...sorted.map((r) => r.points));
+                return sorted.map((row, idx) => {
+                  const t = game.teams[row.teamId];
+                  const pct = Math.max(4, Math.round((row.points / maxPts) * 100));
+                  const isTop4 = idx < 4;
+                  const nrrStr = `${row.nrr >= 0 ? '+' : ''}${row.nrr.toFixed(3)}`;
+                  return (
+                    <div
+                      key={row.teamId}
+                      className={`grid grid-cols-[26px_54px_1fr_52px_68px] items-center gap-2 rounded-lg px-2 py-1.5 text-xs ${
+                        idx === 3 ? 'border-b border-dashed border-amber-500/50 pb-2.5' : ''
+                      } ${row.teamId === game.userTeamId ? 'bg-rose-500/10 font-bold' : 'bg-slate-950/40'}`}
+                    >
+                      <span className={`tabular-nums font-bold ${isTop4 ? 'text-amber-400' : 'text-slate-500'}`}>
+                        #{idx + 1}
+                      </span>
+                      <span className="font-bold text-white">{t?.shortName}</span>
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor: t?.primaryColor ?? '#e11d48',
+                          }}
+                        />
+                      </div>
+                      <span className="text-right font-bold tabular-nums text-white">{row.points} pts</span>
+                      <span
+                        className={`text-right font-semibold tabular-nums ${
+                          row.nrr >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {nrrStr}
+                      </span>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </Card>
 
           {/* Playoffs & Final Bracket (always visible — projected during League, live during Playoffs) */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">

@@ -9,6 +9,7 @@ import {
   StatDerivedBowling,
   StatBowlingMatchup,
 } from './types';
+import { ensureRatingLayers, recomputeRatings, setBaseRating } from './ratingLayers';
 
 /**
  * Stat-driven bowling model.
@@ -166,19 +167,19 @@ export function deriveBowlingFromProfile(p: Player): StatDerivedBowling | undefi
   // Wicket-taking: lower wickets-per-ball = worse. Map to 1-99.
   const wicketSkill = blend((r) => {
     const z = (r.wicket - LEAGUE[pp && 'powerplay'].wicket) / 0.02;
-    return clamp(72 + 14 * z, 22, 97);
+    return clamp(72 + 14 * z, 22, 92);
   });
 
   // Economy: lower economy = better.
   const econSkill = blend((r) => {
     const z = (LEAGUE[pp && 'powerplay'].economy - r.economy) / 1.5;
-    return clamp(72 + 12 * z, 22, 97);
+    return clamp(72 + 12 * z, 22, 92);
   });
 
   // Dot ball ability: higher dots = better control.
   const dotSkill = blend((r) => {
     const z = (r.dot - LEAGUE[pp && 'powerplay'].dot) / 0.05;
-    return clamp(72 + 14 * z, 25, 96);
+    return clamp(72 + 14 * z, 25, 92);
   });
 
   const paceWeight = bs === 'pace' ? 1 : 0;
@@ -300,34 +301,31 @@ export function attachBowlingProfile(p: Player, raw: RawBowlingStatsEntry, keepC
 
   const derived = deriveBowlingFromProfile(p)!;
   profile.base = derived;
-  if (!keepCurrentRatings) {
-    p.bowling.speed = derived.speed;
-    p.bowling.swing = derived.swing;
-    p.bowling.seam = derived.seam;
-    p.bowling.spin = derived.spin;
-    p.bowling.accuracy = derived.accuracy;
-    p.bowling.variations = derived.variations;
-    p.bowling.deathSkill = derived.deathSkill;
+  ensureRatingLayers(p);
+  const keys: (keyof StatDerivedBowling)[] = ['speed', 'swing', 'seam', 'spin', 'accuracy', 'variations', 'deathSkill'];
+  for (const k of keys) {
+    setBaseRating(p, `bowling.${k}`, derived[k]);
+    if (!keepCurrentRatings && p.mods) {
+      delete p.mods[`bowling.${k}`];
+    }
   }
-  p.statBowlingMatchup = computeStatBowlingMatchup(p);
+  recomputeRatings(p);
 }
 
 /**
  * Recompute stat-derived ratings + matchup from profile (career + live).
- * Training/ageing offsets (current rating - previous base) are preserved on top of the new base.
+ * Writes ONLY to `baseRatings`, then calls `recomputeRatings` so `mods` never compound.
  */
 export function refreshBowlingFromStats(p: Player): void {
   const bp = p.bowlingProfile;
   if (!bp) return;
   const next = deriveBowlingFromProfile(p)!;
-  const prev = bp.base;
+  bp.base = next;
   const keys: (keyof StatDerivedBowling)[] = ['speed', 'swing', 'seam', 'spin', 'accuracy', 'variations', 'deathSkill'];
   for (const k of keys) {
-    const offset = p.bowling[k] - prev[k];
-    p.bowling[k] = clamp(Math.round(next[k] + offset), 1, 99);
+    setBaseRating(p, `bowling.${k}`, next[k]);
   }
-  bp.base = next;
-  p.statBowlingMatchup = computeStatBowlingMatchup(p);
+  recomputeRatings(p);
 }
 
 /** Record one ball bowled in a phase into the live profile. */
@@ -365,7 +363,7 @@ export function getStatBowlingMatchup(p: Player, phase: BowlPhase): BowlingMatch
   if (!sm || !bp) return undefined;
   const m = sm[phase];
   const bKey = phase === 'powerplay' ? 'deathSkill' : phase === 'deathOvers' ? 'deathSkill' : 'accuracy';
-  const off = p.bowling[bKey] - bp.base[bKey];
+  const off = p.mods ? (p.mods[`bowling.${bKey}`] ?? 0) : (p.bowling[bKey] - bp.base[bKey]);
   return {
     wicketRel: m.wicketRel * Math.exp(off * 0.015),
     economyRel: m.economyRel * Math.exp(-off * 0.012),

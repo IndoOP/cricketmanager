@@ -1,4 +1,13 @@
-import { Player, PlayerRole, Team } from './types';
+import { DifficultyLevel, Player, PlayerRole, Team } from './types';
+
+export const DIFFICULTY_MODIFIERS: Record<
+  DifficultyLevel,
+  { aiBidMult: number; tradePremium: number; boardLossMult: number; scoutErrorMult: number }
+> = {
+  EASY: { aiBidMult: 0.92, tradePremium: 1.0, boardLossMult: 0.6, scoutErrorMult: 0.6 },
+  NORMAL: { aiBidMult: 1.0, tradePremium: 1.05, boardLossMult: 1.0, scoutErrorMult: 1.0 },
+  HARD: { aiBidMult: 1.07, tradePremium: 1.15, boardLossMult: 1.4, scoutErrorMult: 1.4 },
+};
 
 export function getBattingRating(p: Player): number {
   const b = p.batting;
@@ -79,7 +88,8 @@ export function isBowlerOption(p: Player): boolean {
 export function validateXI(
   team: Team,
   players: Record<string, Player>,
-  xiIdsOverride?: string[]
+  xiIdsOverride?: string[],
+  impactIdsOverride?: string[]
 ): string[] {
   const errors: string[] = [];
   const xiIds = xiIdsOverride ?? team.playingXIIds;
@@ -116,7 +126,20 @@ export function validateXI(
     errors.push(`Playing XI must include at least 5 bowling options (currently ${bowlingOptions}).`);
   }
 
+  const impactIds = Array.from(new Set(impactIdsOverride ?? team.impactPlayerIds ?? []));
+  const injuredSubs = impactIds.map((id) => players[id]).filter((p) => p && p.injury !== null);
+  if (injuredSubs.length > 0) {
+    errors.push(`Injured player(s) in Impact Subs: ${injuredSubs.map((p) => p.name).join(', ')}.`);
+  }
+
   return errors;
+}
+
+export function recomputePurse(team: Team): void {
+  const adj = team.finances.purseAdjustmentCr ?? 0;
+  team.finances.purseRemainingCr = Number(
+    (team.finances.salaryCapCr - team.finances.playerWagesCr + adj).toFixed(2)
+  );
 }
 
 export function isBowlerRole(role: PlayerRole): boolean {

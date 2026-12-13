@@ -261,10 +261,13 @@ export function autoPickPlayingXI(team: Team, players: Record<string, Player>): 
   viceCaptainId: string | null;
   wicketkeeperId: string | null;
 } {
+  const effectiveScore = (p: Player) =>
+    getPlayerOverall(p) + (p.form - 50) * 0.08 - Math.max(0, p.fatigue - 45) * 0.25;
+
   const available = team.squadIds
     .map((id) => players[id])
     .filter((p) => p && !p.injury)
-    .sort((a, b) => getPlayerOverall(b) - getPlayerOverall(a));
+    .sort((a, b) => effectiveScore(b) - effectiveScore(a));
 
   const picked: Player[] = [];
   let overseasCount = 0;
@@ -334,6 +337,24 @@ export function autoPickPlayingXI(team: Team, players: Record<string, Player>): 
     viceCaptainId: vice?.id ?? null,
     wicketkeeperId: keeper?.id ?? null,
   };
+}
+
+/**
+ * Prepares an AI-controlled team for a match by re-picking its Playing XI and Impact Subs
+ * excluding any injured players. User-controlled teams keep their chosen XIs.
+ */
+export function prepareTeamForMatch(team: Team, players: Record<string, Player>): void {
+  if (team.isUserControlled) return;
+  const sel = autoPickPlayingXI(team, players);
+  team.playingXIIds = sel.playingXIIds;
+  team.impactPlayerIds = sel.impactPlayerIds;
+  team.batFirstXIIds = sel.playingXIIds;
+  team.bowlFirstXIIds = sel.playingXIIds;
+  team.batFirstImpactIds = sel.impactPlayerIds;
+  team.bowlFirstImpactIds = sel.impactPlayerIds;
+  team.captainId = sel.captainId;
+  team.viceCaptainId = sel.viceCaptainId;
+  team.wicketkeeperId = sel.wicketkeeperId;
 }
 
 export function createInitialDatabase(rng: SeededRNG, userTeamId: string): {

@@ -1,6 +1,7 @@
-import { AuctionState, GameState, Player, Team } from './types';
+import { AuctionState, DifficultyLevel, GameState, Player, Team } from './types';
 import { SeededRNG } from './rng';
-import { getPlayerOverall, isBowlerOption } from './playerUtils';
+import { DIFFICULTY_MODIFIERS, getPlayerOverall, isBowlerOption, recomputePurse } from './playerUtils';
+import { stableNormal } from './scoutingEngine';
 import { autoPickPlayingXI } from '../data/dbLoader';
 import { gameEvents } from './eventBus';
 
@@ -200,11 +201,19 @@ export function evaluatePlayerAuctionValue(
   player: Player,
   players: Record<string, Player>,
   _rng?: SeededRNG,
-  auction?: AuctionState
+  auction?: AuctionState,
+  difficulty: DifficultyLevel = 'NORMAL'
 ): number {
   const ovr = getPlayerOverall(player);
   const stats = auction?.poolStats ?? { mean: 66, sd: 4 };
   let value = intrinsicValue(player, stats) * (auction?.marketFactor ?? 1.25);
+  if (!team.isUserControlled) {
+    value *= DIFFICULTY_MODIFIERS[difficulty].aiBidMult;
+    if (player.careerStats.matches < 30) {
+      const noise = Math.max(0.75, Math.min(1.25, 1 + stableNormal(`${team.id}:${player.id}`) * 0.08));
+      value *= noise;
+    }
+  }
 
   let mult = 1.0;
   // Age curve
@@ -290,7 +299,7 @@ export function computeLotValues(state: GameState): Record<string, number> {
   const player = a.currentPlayerId ? state.players[a.currentPlayerId] : null;
   if (!player) return out;
   for (const team of Object.values(state.teams)) {
-    out[team.id] = evaluatePlayerAuctionValue(team, player, state.players, undefined, a);
+    out[team.id] = evaluatePlayerAuctionValue(team, player, state.players, undefined, a, state.difficulty);
   }
   a.lotValues = out;
   return out;
@@ -347,7 +356,39 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
   for (const team of Object.values(state.teams)) {
     if (team.id !== state.userTeamId || autoRetainUser) {
       if (auction.type === 'MINI') {
-        auction.retainedByTeam[team.id] = [...team.squadIds];
+        const stats = auction.poolStats ?? computePoolStats(Object.values(state.players).filter((p) => !p.isRetired));
+        const marketFactor = auction.marketFactor ?? 1.25;
+        const squadPlayers = team.squadIds
+          .map((id) => state.players[id])
+          .filter((p): p is Player => Boolean(p && !p.isRetired));
+        const best14 = new Set(
+          [...squadPlayers]
+            .sort((a, b) => getPlayerOverall(b) - getPlayerOverall(a))
+            .slice(0, 14)
+            .map((p) => p.id)
+        );
+        const candidates = squadPlayers
+          .filter((p) => !best14.has(p.id))
+          .map((p) => {
+            const value = intrinsicValue(p, stats) * marketFactor;
+            const salary = p.contract.salaryCr;
+            const releaseScore =
+              salary / Math.max(value, 0.2) +
+              (p.age >= 33 ? 0.6 : 0) -
+              (p.age <= 23 ? 0.5 : 0);
+            return { p, value, salary, releaseScore };
+          })
+          .sort((a, b) => b.releaseScore - a.releaseScore);
+
+        const minRelease = rng.int(3, 8);
+        const releaseSet = new Set<string>();
+        for (const c of candidates) {
+          if (team.squadIds.length - releaseSet.size <= 15) break;
+          if (c.salary > 1.8 * c.value || releaseSet.size < minRelease) {
+            releaseSet.add(c.p.id);
+          }
+        }
+        auction.retainedByTeam[team.id] = team.squadIds.filter((id) => !releaseSet.has(id));
       } else {
         const maxKeep = rng.int(3, 5);
         const sorted = [...team.squadIds]
@@ -368,6 +409,7 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
       const p = state.players[pid];
       if (p) {
         releasedSalary += p.contract.salaryCr;
+        p.previousTeamId = team.id;
         p.contract.teamId = null;
         p.contract.yearsRemaining = 0;
         p.contract.isRetained = false;
@@ -392,17 +434,30 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
         totalCost += cost;
       }
       team.finances.playerWagesCr = Number(totalCost.toFixed(2));
-      team.finances.purseRemainingCr = Number((team.finances.salaryCapCr - totalCost).toFixed(2));
+      team.finances.purseAdjustmentCr = 0;
+      recomputePurse(team);
       auction.rtmRemainingByTeam[team.id] = Math.max(0, 5 - team.squadIds.length);
     } else {
-      team.finances.purseRemainingCr = Number((team.finances.purseRemainingCr + releasedSalary).toFixed(2));
-      team.finances.playerWagesCr = Number((team.finances.salaryCapCr - team.finances.purseRemainingCr).toFixed(2));
+      team.finances.playerWagesCr = Number(Math.max(0, team.finances.playerWagesCr - releasedSalary).toFixed(2));
+      recomputePurse(team);
     }
   }
 
-  // Build ordered auction queue prioritizing official auction pool (auc_*) and released players
-  const pool = Object.values(state.players).filter(
-    (p) => !p.isRetired && p.contract.teamId === null && (p.id.startsWith('auc_') || getPlayerOverall(p) >= 58)
+  // Build ordered auction queue prioritizing official auction pool (auc_*), released players,
+  // and the best 60 free players by 0.6*OVR + 0.4*potential.
+  const allFree = Object.values(state.players).filter((p) => !p.isRetired && p.contract.teamId === null);
+  const top60FreeIds = new Set(
+    [...allFree]
+      .sort(
+        (a, b) =>
+          0.6 * getPlayerOverall(b) + 0.4 * b.hidden.potential -
+          (0.6 * getPlayerOverall(a) + 0.4 * a.hidden.potential)
+      )
+      .slice(0, 60)
+      .map((p) => p.id)
+  );
+  const pool = allFree.filter(
+    (p) => p.id.startsWith('auc_') || getPlayerOverall(p) >= 58 || top60FreeIds.has(p.id)
   );
 
   const orderedQueue: string[] = [];
@@ -458,6 +513,8 @@ export function advanceToNextAuctionPlayer(state: GameState): void {
   auction.passedTeamIds = [];
   auction.timerSeconds = 10;
   auction.awaitingRtmTeamId = null;
+  auction.rtmStage = null;
+  auction.rtmOriginalPriceCr = undefined;
 
   auction.lotsSinceRefresh = (auction.lotsSinceRefresh ?? 0) + 1;
   if (auction.marketFactor === undefined || auction.lotsSinceRefresh >= 10) refreshMarket(state);
@@ -496,7 +553,7 @@ export function stepAiAuctionTick(
   autoBidUser = false
 ): 'BID' | 'SOLD' | 'UNSOLD' | 'WAITING' {
   const auction = state.auction;
-  if (!auction.currentPlayerId || !auction.isActive) return 'WAITING';
+  if (!auction.currentPlayerId || !auction.isActive || auction.awaitingRtmTeamId) return 'WAITING';
   const player = state.players[auction.currentPlayerId];
   if (!player) return 'WAITING';
 
@@ -538,7 +595,8 @@ export function stepAiAuctionTick(
 
   // If user also passed (or no AI interested and timer expired), resolve hammer
   if (auction.passedTeamIds.includes(state.userTeamId) || auction.timerSeconds <= 0) {
-    return resolveCurrentAuctionLot(state);
+    const r = resolveCurrentAuctionLot(state, !autoBidUser);
+    return r === 'AWAITING_RTM' ? 'WAITING' : r;
   }
 
   auction.timerSeconds = Math.max(0, auction.timerSeconds - 2);
@@ -562,9 +620,14 @@ export function skipAndSimulateCurrentLot(state: GameState, rng: SeededRNG): 'SO
     if (res === 'SOLD' || res === 'UNSOLD') {
       return res;
     }
+    if (state.auction.awaitingRtmTeamId) {
+      const r = resolveCurrentAuctionLot(state, false);
+      return r === 'UNSOLD' ? 'UNSOLD' : 'SOLD';
+    }
   }
   if (state.auction.currentPlayerId === startPlayerId) {
-    return resolveCurrentAuctionLot(state);
+    const r = resolveCurrentAuctionLot(state, false);
+    return r === 'UNSOLD' ? 'UNSOLD' : 'SOLD';
   }
   return 'SOLD';
 }
@@ -594,7 +657,62 @@ export function skipUntilPlayer(
   return { skippedCount, soldCount, unsoldCount };
 }
 
-export function resolveCurrentAuctionLot(state: GameState): 'SOLD' | 'UNSOLD' {
+function finalizeLotSale(
+  state: GameState,
+  pid: string,
+  buyerId: string,
+  priceCr: number,
+  viaRtm: boolean
+): 'SOLD' {
+  const auction = state.auction;
+  const player = state.players[pid];
+  const team = state.teams[buyerId];
+  if (team && player) {
+    team.squadIds.push(pid);
+    team.finances.playerWagesCr = Number((team.finances.playerWagesCr + priceCr).toFixed(2));
+    recomputePurse(team);
+
+    player.contract = {
+      teamId: buyerId,
+      salaryCr: priceCr,
+      yearsRemaining: 3,
+    };
+
+    auction.soldLog.push({
+      playerId: pid,
+      teamId: buyerId,
+      priceCr,
+      viaRtm,
+    });
+    gameEvents.emit('BID_WON', { playerId: pid, teamId: buyerId, priceCr, viaRtm });
+  }
+  auction.awaitingRtmTeamId = null;
+  auction.rtmStage = null;
+  auction.rtmOriginalPriceCr = undefined;
+  advanceToNextAuctionPlayer(state);
+  return 'SOLD';
+}
+
+function computeAiFinalRaise(
+  winner: Team,
+  player: Player,
+  currentPrice: number,
+  winnerVal: number,
+  players: Record<string, Player>
+): number {
+  if (winnerVal <= currentPrice) return currentPrice;
+  const step = getBidIncrement(currentPrice);
+  const candidate = Number(Math.min(winnerVal, currentPrice + step * 2).toFixed(2));
+  if (candidate > currentPrice && canTeamBid(winner, player, candidate, players)) {
+    return candidate;
+  }
+  return currentPrice;
+}
+
+export function resolveCurrentAuctionLot(
+  state: GameState,
+  allowPauseForUserRtm = true
+): 'SOLD' | 'UNSOLD' | 'AWAITING_RTM' {
   const auction = state.auction;
   const pid = auction.currentPlayerId;
   if (!pid) return 'UNSOLD';
@@ -603,30 +721,136 @@ export function resolveCurrentAuctionLot(state: GameState): 'SOLD' | 'UNSOLD' {
   const winnerId = auction.highestBidderTeamId;
 
   if (winnerId && player && state.teams[winnerId]) {
-    const team = state.teams[winnerId];
-    team.squadIds.push(pid);
-    team.finances.playerWagesCr = Number((team.finances.playerWagesCr + auction.currentBidCr).toFixed(2));
-    team.finances.purseRemainingCr = Number((team.finances.salaryCapCr - team.finances.playerWagesCr).toFixed(2));
+    const winnerTeam = state.teams[winnerId];
+    const prevId = player.previousTeamId;
+    const prevTeam = prevId ? state.teams[prevId] : undefined;
+    const rtmEligible =
+      auction.type === 'MEGA' &&
+      Boolean(prevId && prevId !== winnerId && prevTeam) &&
+      (auction.rtmRemainingByTeam[prevId!] ?? 0) > 0 &&
+      canTeamBid(prevTeam!, player, auction.currentBidCr, state.players);
 
-    player.contract = {
-      teamId: winnerId,
-      salaryCr: auction.currentBidCr,
-      yearsRemaining: 3,
-    };
+    if (rtmEligible && prevId && prevTeam) {
+      const prevVal =
+        auction.lotValues?.[prevId] ??
+        evaluatePlayerAuctionValue(prevTeam, player, state.players, undefined, auction, state.difficulty);
+      const winnerVal =
+        auction.lotValues?.[winnerId] ??
+        evaluatePlayerAuctionValue(winnerTeam, player, state.players, undefined, auction, state.difficulty);
 
-    auction.soldLog.push({
-      playerId: pid,
-      teamId: winnerId,
-      priceCr: auction.currentBidCr,
-    });
-    gameEvents.emit('BID_WON', { playerId: pid, teamId: winnerId, priceCr: auction.currentBidCr, viaRtm: false });
-    advanceToNextAuctionPlayer(state);
-    return 'SOLD';
+      if (allowPauseForUserRtm && (prevTeam.isUserControlled || winnerTeam.isUserControlled)) {
+        if (prevTeam.isUserControlled) {
+          auction.awaitingRtmTeamId = prevId;
+          auction.rtmStage = 'AWAITING_INVOKE';
+          auction.rtmOriginalPriceCr = auction.currentBidCr;
+          return 'AWAITING_RTM';
+        }
+        // prevTeam is AI, winner is user
+        if (auction.currentBidCr <= prevVal) {
+          auction.awaitingRtmTeamId = prevId;
+          auction.rtmStage = 'AWAITING_RAISE';
+          auction.rtmOriginalPriceCr = auction.currentBidCr;
+          return 'AWAITING_RTM';
+        }
+        // AI declines RTM
+        return finalizeLotSale(state, pid, winnerId, auction.currentBidCr, false);
+      }
+
+      // Automated RTM resolution (AI vs AI or fast-forward)
+      if (auction.currentBidCr <= prevVal) {
+        const raised = computeAiFinalRaise(winnerTeam, player, auction.currentBidCr, winnerVal, state.players);
+        if (raised <= 1.1 * prevVal && canTeamBid(prevTeam, player, raised, state.players)) {
+          auction.rtmRemainingByTeam[prevId] = Math.max(0, (auction.rtmRemainingByTeam[prevId] ?? 1) - 1);
+          return finalizeLotSale(state, pid, prevId, raised, true);
+        }
+        return finalizeLotSale(state, pid, winnerId, raised, false);
+      }
+    }
+
+    return finalizeLotSale(state, pid, winnerId, auction.currentBidCr, false);
   } else {
     auction.unsoldPool.push(pid);
     advanceToNextAuctionPlayer(state);
     return 'UNSOLD';
   }
+}
+
+export function respondUserRtmInvoke(state: GameState, invoke: boolean): 'SOLD' | 'AWAITING_MATCH' {
+  const auction = state.auction;
+  const pid = auction.currentPlayerId;
+  const prevId = auction.awaitingRtmTeamId;
+  const winnerId = auction.highestBidderTeamId;
+  if (!pid || !prevId || !winnerId) return 'SOLD';
+
+  const player = state.players[pid];
+  const prevTeam = state.teams[prevId];
+  const winnerTeam = state.teams[winnerId];
+  if (!player || !prevTeam || !winnerTeam) return 'SOLD';
+
+  if (!invoke) {
+    return finalizeLotSale(state, pid, winnerId, auction.currentBidCr, false);
+  }
+
+  const winnerVal =
+    auction.lotValues?.[winnerId] ??
+    evaluatePlayerAuctionValue(winnerTeam, player, state.players, undefined, auction, state.difficulty);
+  const raised = computeAiFinalRaise(winnerTeam, player, auction.currentBidCr, winnerVal, state.players);
+
+  if (raised > auction.currentBidCr) {
+    auction.currentBidCr = raised;
+    auction.rtmStage = 'AWAITING_MATCH';
+    return 'AWAITING_MATCH';
+  }
+
+  auction.rtmRemainingByTeam[prevId] = Math.max(0, (auction.rtmRemainingByTeam[prevId] ?? 1) - 1);
+  return finalizeLotSale(state, pid, prevId, auction.currentBidCr, true);
+}
+
+export function submitUserRtmRaise(state: GameState, finalPriceCr: number): 'SOLD' {
+  const auction = state.auction;
+  const pid = auction.currentPlayerId;
+  const prevId = auction.awaitingRtmTeamId;
+  const winnerId = auction.highestBidderTeamId;
+  if (!pid || !prevId || !winnerId) return 'SOLD';
+
+  const player = state.players[pid];
+  const prevTeam = state.teams[prevId];
+  const winnerTeam = state.teams[winnerId];
+  if (!player || !prevTeam || !winnerTeam) return 'SOLD';
+
+  let finalPrice = Math.max(auction.currentBidCr, Number(finalPriceCr.toFixed(2)));
+  if (!canTeamBid(winnerTeam, player, finalPrice, state.players)) {
+    finalPrice = auction.currentBidCr;
+  }
+  auction.currentBidCr = finalPrice;
+
+  const prevVal =
+    auction.lotValues?.[prevId] ??
+    evaluatePlayerAuctionValue(prevTeam, player, state.players, undefined, auction, state.difficulty);
+  if (finalPrice <= 1.1 * prevVal && canTeamBid(prevTeam, player, finalPrice, state.players)) {
+    auction.rtmRemainingByTeam[prevId] = Math.max(0, (auction.rtmRemainingByTeam[prevId] ?? 1) - 1);
+    return finalizeLotSale(state, pid, prevId, finalPrice, true);
+  }
+
+  return finalizeLotSale(state, pid, winnerId, finalPrice, false);
+}
+
+export function respondUserRtmMatch(state: GameState, match: boolean): 'SOLD' {
+  const auction = state.auction;
+  const pid = auction.currentPlayerId;
+  const prevId = auction.awaitingRtmTeamId;
+  const winnerId = auction.highestBidderTeamId;
+  if (!pid || !prevId || !winnerId) return 'SOLD';
+
+  const player = state.players[pid];
+  const prevTeam = state.teams[prevId];
+  if (!player || !prevTeam) return 'SOLD';
+
+  if (match && canTeamBid(prevTeam, player, auction.currentBidCr, state.players)) {
+    auction.rtmRemainingByTeam[prevId] = Math.max(0, (auction.rtmRemainingByTeam[prevId] ?? 1) - 1);
+    return finalizeLotSale(state, pid, prevId, auction.currentBidCr, true);
+  }
+  return finalizeLotSale(state, pid, winnerId, auction.currentBidCr, false);
 }
 
 export function fastForwardAuction(state: GameState, rng: SeededRNG): void {
@@ -649,7 +873,7 @@ export function fastForwardAuction(state: GameState, rng: SeededRNG): void {
     }
     const res = stepAiAuctionTick(state, rng, true);
     if (res === 'WAITING') {
-      resolveCurrentAuctionLot(state);
+      resolveCurrentAuctionLot(state, false);
     }
   }
   completeAuction(state);
@@ -693,7 +917,7 @@ export function completeAuction(state: GameState): void {
       p.contract = { teamId: team.id, salaryCr: p.basePriceCr, yearsRemaining: 1 };
       team.squadIds.push(p.id);
       team.finances.playerWagesCr = Number((team.finances.playerWagesCr + p.basePriceCr).toFixed(2));
-      team.finances.purseRemainingCr = Number((team.finances.salaryCapCr - team.finances.playerWagesCr).toFixed(2));
+      recomputePurse(team);
     }
 
     // Guarantee at least 6 bowling options in every squad (if space remains)
@@ -714,7 +938,7 @@ export function completeAuction(state: GameState): void {
       p.contract = { teamId: team.id, salaryCr: p.basePriceCr, yearsRemaining: 1 };
       team.squadIds.push(p.id);
       team.finances.playerWagesCr = Number((team.finances.playerWagesCr + p.basePriceCr).toFixed(2));
-      team.finances.purseRemainingCr = Number((team.finances.salaryCapCr - team.finances.playerWagesCr).toFixed(2));
+      recomputePurse(team);
     }
 
     const sel = autoPickPlayingXI(team, state.players);

@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { immer } from 'zustand/middleware/immer';
+import type { SimWorkerResponse } from './simWorker';
 import {
   DifficultyLevel,
   GameState,
@@ -14,24 +16,37 @@ import {
   applyMatchResultToState,
   createNewGame,
   upgradeFacility,
+  upgradeStaffMemberInState,
 } from '../engine/seasonEngine';
 import { SeededRNG } from '../engine/rng';
-import { LiveMatchState, simulateMatch, venueMatchesPlayed } from '../engine/matchEngine';
+import { LiveMatchState, prepareTeamForMatch, simulateMatch, venueMatchesPlayed } from '../engine/matchEngine';
+import { recomputePurse } from '../engine/playerUtils';
+import { ensureRatingLayers } from '../engine/ratingLayers';
 import { autoPickPlayingXI } from '../data/dbLoader';
 import {
   fastForwardAuction,
   finalizeRetentionsAndStartAuction,
+  MAX_OVERSEAS,
+  MAX_SQUAD_SIZE,
   placeAuctionBid,
+  respondUserRtmInvoke,
+  respondUserRtmMatch,
   skipAndSimulateCurrentLot,
   skipUntilPlayer,
   stepAiAuctionTick,
+  submitUserRtmRaise,
   toggleUserRetention,
   userPassCurrentLot,
 } from '../engine/auctionEngine';
-import { evaluateAndSubmitTrade, signInjuryReplacement } from '../engine/scoutingEngine';
-import { respondToTradeOffer as engineRespondToTradeOffer } from '../engine/tradeEngine';
-import { autoAssignBenchTraining } from '../engine/trainingEngine';
+import { queueScoutTarget, signInjuryReplacement } from '../engine/scoutingEngine';
+import {
+  evaluateTradeFairness,
+  executeTrade,
+  respondToTradeOffer as engineRespondToTradeOffer,
+} from '../engine/tradeEngine';
+import { autoAssignBenchTraining, resolvePlayerConversation } from '../engine/trainingEngine';
 import { persistSaveSlot } from './saveDb';
+import { migrateGameState } from './migrations';
 
 export type NavTab =
   | 'DASHBOARD'
@@ -104,6 +119,9 @@ interface GameStore {
   resolveAuctionLot: () => void;
   skipToAuctionPlayer: (targetPlayerId: string) => void;
   simEntireAuction: () => void;
+  respondRtmInvoke: (invoke: boolean) => void;
+  submitRtmRaise: (finalPriceCr: number) => void;
+  respondRtmMatch: (match: boolean) => void;
 
   assignScoutPool: (scoutId: string, pool: string) => void;
   toggleShortlist: (playerId: string) => void;
@@ -117,43 +135,59 @@ interface GameStore {
   signInjuryCover: (playerId: string) => { ok: boolean; error?: string };
 
   answerPressConference: (msgId: string, optionId: string) => void;
+  answerPlayerConversation: (msgId: string, optionId: 'PROMISE_ROLE' | 'EXPLAIN_HONESTLY' | 'LIST_FOR_TRADE') => void;
   markInboxRead: (msgId: string) => void;
   upgradeTeamFacility: (facility: keyof Team['facilities']) => void;
   switchUserClub: (newTeamId: string) => void;
   applyCustomPlayerToGame: (player: Player) => void;
   /** Add a brand-new custom player to the live game database (and optionally the user's squad). */
   addCustomPlayerToGame: (player: Player, options?: { addToUserSquad?: boolean }) => void;
+  simProgress: { active: boolean; pct: number; label: string } | null;
 }
 
 function mutateGame(
-  get: () => GameStore,
-  set: (partial: Partial<GameStore>) => void,
+  _get: () => GameStore,
+  set: (fn: (state: GameStore) => void) => void,
   fn: (draft: GameState) => void
 ) {
-  const current = get().game;
-  if (!current) return;
-  const draft = structuredClone(current);
-  fn(draft);
-  set({ game: draft });
+  set((state) => {
+    if (state.game) fn(state.game);
+  });
 }
 
-export const useGameStore = create<GameStore>((set, get) => ({
-  game: null,
-  activeTab: 'DASHBOARD',
-  selectedPlayerId: null,
-  activeMatchFixtureId: null,
-  lastMatchResult: null,
-  liveMatch: null,
-  isLivePlaying: false,
-  liveSpeedMs: 550,
-  xiMode: 'BAT_FIRST',
-  theme: 'dark',
-  toast: null,
+export const useGameStore = create<GameStore>()(
+  immer((set, get) => ({
+    game: null,
+    activeTab: 'DASHBOARD',
+    selectedPlayerId: null,
+    activeMatchFixtureId: null,
+    lastMatchResult: null,
+    liveMatch: null,
+    isLivePlaying: false,
+    liveSpeedMs: 550,
+    xiMode: 'BAT_FIRST',
+    theme: 'dark',
+    toast: null,
+    simProgress: null,
 
   setActiveTab: (tab) => set({ activeTab: tab }),
   setSelectedPlayerId: (id) => set({ selectedPlayerId: id }),
   setActiveMatchFixtureId: (id) => set({ activeMatchFixtureId: id }),
-  setLiveMatch: (live) => set({ liveMatch: live }),
+  setLiveMatch: (live) => {
+    const prev = get().liveMatch;
+    const g = get().game;
+    const updatedGame = g ? { ...g, liveMatch: live } : null;
+    set({ liveMatch: live, game: updatedGame });
+    if (updatedGame && live) {
+      const prevInn = prev ? (prev.currentInnings === 1 ? prev.innings1 : prev.innings2) : null;
+      const curInn = live.currentInnings === 1 ? live.innings1 : live.innings2;
+      const overChanged = prevInn && curInn && (prevInn.over !== curInn.over || prev?.currentInnings !== live.currentInnings);
+      const justStarted = !prev;
+      if (justStarted || overChanged || live.finishedResult) {
+        persistSaveSlot(updatedGame).catch(() => {});
+      }
+    }
+  },
   setIsLivePlaying: (playing) => set({ isLivePlaying: playing }),
   setLiveSpeedMs: (ms) => set({ liveSpeedMs: ms }),
   setXiMode: (mode) => set({ xiMode: mode }),
@@ -196,13 +230,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   loadGameState: (state) => {
+    const migrated = migrateGameState(structuredClone(state));
+    const restoredLive = migrated.liveMatch ?? null;
+    const hasActiveLive = Boolean(restoredLive && !restoredLive.finishedResult);
     set({
-      game: state,
-      activeTab: 'DASHBOARD',
+      game: migrated,
+      activeTab: hasActiveLive ? 'MATCH_CENTER' : 'DASHBOARD',
       selectedPlayerId: null,
-      activeMatchFixtureId: null,
+      activeMatchFixtureId: hasActiveLive ? restoredLive!.matchId : null,
       lastMatchResult: null,
-      liveMatch: null,
+      liveMatch: restoredLive,
       isLivePlaying: false,
     });
   },
@@ -251,6 +288,45 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
     const current = get().game;
     if (!current) return;
+
+    if (typeof Worker !== 'undefined') {
+      set({ simProgress: { active: true, pct: 5, label: 'Simulating...' } });
+      try {
+        const worker = new Worker(new URL('./simWorker.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = (ev: MessageEvent<SimWorkerResponse>) => {
+          const msg = ev.data;
+          if (msg.type === 'PROGRESS') {
+            set({ simProgress: { active: true, pct: msg.pct, label: msg.label } });
+          } else if (msg.type === 'DONE') {
+            worker.terminate();
+            const draft = msg.state;
+            if (draft.clock.day === 6 && draft.auction.isActive) {
+              set({ game: draft, activeTab: 'AUCTION', toast: 'Auction Day!', simProgress: null });
+            } else if (msg.pendingUserMatchFixtureId) {
+              set({
+                game: draft,
+                activeMatchFixtureId: msg.pendingUserMatchFixtureId,
+                activeTab: 'MATCH_CENTER',
+                toast: 'Match Day!',
+                simProgress: null,
+              });
+            } else {
+              set({ game: draft, simProgress: null });
+            }
+            persistSaveSlot(draft).catch(() => {});
+          }
+        };
+        worker.onerror = () => {
+          worker.terminate();
+          set({ simProgress: null });
+        };
+        worker.postMessage({ type: 'SIM_TO_NEXT_EVENT', state: structuredClone(current) });
+        return;
+      } catch {
+        set({ simProgress: null });
+      }
+    }
+
     const draft = structuredClone(current);
     let pendingId: string | null = null;
     for (let i = 0; i < 30; i++) {
@@ -285,8 +361,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (!fix || fix.played) return;
     if (fix.homeTeamId === draft.userTeamId || fix.awayTeamId === draft.userTeamId) {
       const ut = draft.teams[draft.userTeamId];
-      const batErrs = validateXI(ut, draft.players, ut.batFirstXIIds ?? ut.playingXIIds);
-      const bowlErrs = validateXI(ut, draft.players, ut.bowlFirstXIIds ?? ut.playingXIIds);
+      const batErrs = validateXI(ut, draft.players, ut.batFirstXIIds ?? ut.playingXIIds, ut.batFirstImpactIds ?? ut.impactPlayerIds);
+      const bowlErrs = validateXI(ut, draft.players, ut.bowlFirstXIIds ?? ut.playingXIIds, ut.bowlFirstImpactIds ?? ut.impactPlayerIds);
       const allErrs = Array.from(new Set([...batErrs, ...bowlErrs]));
       if (allErrs.length > 0) {
         set({ toast: `Invalid XI: ${allErrs[0]}` });
@@ -296,6 +372,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const rng = new SeededRNG(draft.rngState);
     const home = draft.teams[fix.homeTeamId];
     const away = draft.teams[fix.awayTeamId];
+    prepareTeamForMatch(home, draft.players);
+    prepareTeamForMatch(away, draft.players);
     const venue = draft.venues[fix.venueId] ?? Object.values(draft.venues)[0];
     const res = simulateMatch({
       matchId: fix.id,
@@ -309,9 +387,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       venueMatchesPlayed: venueMatchesPlayed(draft.fixtures, fix.venueId),
     });
     applyMatchResultToState(draft, fix, res, rng);
-    advanceSingleDay(draft, true);
     draft.rngState = rng.getState();
-    set({ game: draft, lastMatchResult: res, activeMatchFixtureId: fixtureId });
+    draft.liveMatch = null;
+    advanceSingleDay(draft, true);
+    set({ game: draft, lastMatchResult: res, activeMatchFixtureId: fixtureId, liveMatch: null });
     persistSaveSlot(draft).catch(() => {});
   },
 
@@ -323,9 +402,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (!fix || fix.played) return;
     const rng = new SeededRNG(draft.rngState);
     applyMatchResultToState(draft, fix, result, rng);
-    advanceSingleDay(draft, true);
     draft.rngState = rng.getState();
-    set({ game: draft, lastMatchResult: result, activeMatchFixtureId: fixtureId });
+    draft.liveMatch = null;
+    advanceSingleDay(draft, true);
+    set({ game: draft, lastMatchResult: result, activeMatchFixtureId: fixtureId, liveMatch: null });
     persistSaveSlot(draft).catch(() => {});
   },
 
@@ -534,23 +614,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const current = get().game;
     if (!current) return;
     const draft = structuredClone(current);
-    const team = draft.teams[draft.userTeamId];
-    const staff = team.staff.find((s) => s.id === staffId);
-    if (!staff) return;
-    if (staff.rating >= 96) {
-      set({ toast: `${staff.name} is already world-class (${staff.rating}).` });
+    const res = upgradeStaffMemberInState(draft, draft.userTeamId, staffId);
+    if (!res.ok) {
+      set({ toast: res.error ?? 'Cannot upgrade staff.' });
       return;
     }
-    const cost = 2.5;
-    if (team.finances.clubBalanceCr < cost) {
-      set({ toast: `Insufficient club balance (needs ₹${cost} Cr).` });
-      return;
-    }
-    team.finances.clubBalanceCr = Number((team.finances.clubBalanceCr - cost).toFixed(2));
-    staff.rating = Math.min(96, staff.rating + 5);
-    staff.salaryCr = Number((staff.salaryCr + 0.25).toFixed(2));
-    team.finances.staffWagesCr = Number(team.staff.reduce((s, st) => s + st.salaryCr, 0).toFixed(2));
-    set({ game: draft, toast: `${staff.name} upgraded to Rating ${staff.rating}!` });
+    const staff = draft.teams[draft.userTeamId]?.staff.find((s) => s.id === staffId);
+    set({ game: draft, toast: `${staff?.name ?? 'Staff'} upgraded to Rating ${res.newRating}!` });
   },
 
   upgradeScout: (scoutId) => {
@@ -572,32 +642,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   scoutPlayerNow: (playerId) => {
-    mutateGame(get, set, (draft) => {
-      const p = draft.players[playerId];
-      if (!p) return;
-      const existing = draft.scoutReports[playerId];
-      const newKnowledge = Math.min(100, (existing?.knowledgeLevel ?? 0) + 40);
-      const trueOvr = getPlayerOverall(p);
-      const truePot = p.hidden.potential;
-      const spreadOvr = Math.max(0, Math.round(((100 - newKnowledge) / 100) * 10));
-      const spreadPot = Math.max(1, Math.round(((100 - newKnowledge) / 100) * 14));
-      draft.scoutReports[playerId] = {
-        playerId,
-        knowledgeLevel: newKnowledge,
-        estimatedOverallMin: Math.max(40, trueOvr - spreadOvr),
-        estimatedOverallMax: Math.min(98, trueOvr + spreadOvr),
-        estimatedPotentialMin: Math.max(45, truePot - spreadPot),
-        estimatedPotentialMax: Math.min(99, truePot + spreadPot),
-        lastUpdatedDay: draft.clock.day,
-        notes:
-          truePot >= 84
-            ? 'High-ceiling prospect with strong IPL potential.'
-            : trueOvr >= 74
-            ? 'Ready-made squad contributor.'
-            : 'Developing domestic depth option.',
-      };
-    });
-    set({ toast: 'Targeted scouting report updated!' });
+    const current = get().game;
+    if (!current) return;
+    const draft = structuredClone(current);
+    const res = queueScoutTarget(draft, playerId);
+    set({ game: draft, toast: res.message });
   },
 
   toggleRetention: (playerId) => {
@@ -640,6 +689,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       skipAndSimulateCurrentLot(draft, rng);
       draft.rngState = rng.getState();
     });
+    const g = get().game;
+    if (g && (!g.auction.isActive || g.auction.soldLog.length % 10 === 0)) {
+      persistSaveSlot(g).catch(() => {});
+    }
   },
 
   skipToAuctionPlayer: (targetPlayerId) => {
@@ -654,15 +707,62 @@ export const useGameStore = create<GameStore>((set, get) => ({
       game: draft,
       toast: `Simulated ${summary.skippedCount} lots (${summary.soldCount} sold, ${summary.unsoldCount} unsold). Up now: ${targetName}!`,
     });
+    persistSaveSlot(draft).catch(() => {});
   },
 
   simEntireAuction: () => {
+    const current = get().game;
+    if (!current) return;
+    if (typeof Worker !== 'undefined') {
+      set({ simProgress: { active: true, pct: 15, label: 'Simulating Auction...' } });
+      try {
+        const worker = new Worker(new URL('./simWorker.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = (ev: MessageEvent<SimWorkerResponse>) => {
+          const msg = ev.data;
+          if (msg.type === 'PROGRESS') {
+            set({ simProgress: { active: true, pct: msg.pct, label: msg.label } });
+          } else if (msg.type === 'DONE') {
+            worker.terminate();
+            set({ game: msg.state, toast: 'Auction completed!', simProgress: null });
+            persistSaveSlot(msg.state).catch(() => {});
+          }
+        };
+        worker.onerror = () => {
+          worker.terminate();
+          set({ simProgress: null });
+        };
+        worker.postMessage({ type: 'FAST_FORWARD_AUCTION', state: structuredClone(current) });
+        return;
+      } catch {
+        set({ simProgress: null });
+      }
+    }
     mutateGame(get, set, (draft) => {
       const rng = new SeededRNG(draft.rngState);
       fastForwardAuction(draft, rng);
       draft.rngState = rng.getState();
     });
     set({ toast: 'Auction completed!' });
+    const g = get().game;
+    if (g) persistSaveSlot(g).catch(() => {});
+  },
+
+  respondRtmInvoke: (invoke) => {
+    mutateGame(get, set, (draft) => {
+      respondUserRtmInvoke(draft, invoke);
+    });
+  },
+
+  submitRtmRaise: (finalPriceCr) => {
+    mutateGame(get, set, (draft) => {
+      submitUserRtmRaise(draft, finalPriceCr);
+    });
+  },
+
+  respondRtmMatch: (match) => {
+    mutateGame(get, set, (draft) => {
+      respondUserRtmMatch(draft, match);
+    });
   },
 
   assignScoutPool: (scoutId, pool) => {
@@ -686,9 +786,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const current = get().game;
     if (!current) return { accepted: false, reason: 'No active game' };
     const draft = structuredClone(current);
-    const res = evaluateAndSubmitTrade(draft, draft.userTeamId, toTeamId, offeredIds, requestedIds, cashCr);
+    const fairness = evaluateTradeFairness(draft, draft.userTeamId, toTeamId, offeredIds, requestedIds, cashCr);
+    if (!fairness.ok) {
+      set({ toast: fairness.reason });
+      return { accepted: false, reason: fairness.reason };
+    }
+    const res = executeTrade(draft, draft.userTeamId, toTeamId, offeredIds, requestedIds, cashCr);
     set({ game: draft, toast: res.reason });
-    return { accepted: res.accepted, reason: res.reason };
+    return { accepted: res.ok, reason: res.reason };
   },
 
   respondToTradeOffer: (proposalId, accept) => {
@@ -745,6 +850,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
   },
 
+  answerPlayerConversation: (msgId, optionId) => {
+    const current = get().game;
+    if (!current) return;
+    const draft = structuredClone(current);
+    const rng = new SeededRNG(draft.rngState);
+    const res = resolvePlayerConversation(draft, msgId, optionId, rng);
+    draft.rngState = rng.getState();
+    set({ game: draft, toast: res.outcomeText });
+  },
+
   markInboxRead: (msgId) => {
     mutateGame(get, set, (draft) => {
       const m = draft.inbox.find((x) => x.id === msgId);
@@ -794,24 +909,54 @@ export const useGameStore = create<GameStore>((set, get) => ({
         set({ toast: `A player with id ${player.id} already exists.` });
         return;
       }
-      draft.players[player.id] = player;
+      const nextPlayer = structuredClone(player);
+      ensureRatingLayers(nextPlayer);
+      draft.players[nextPlayer.id] = nextPlayer;
+
       if (options.addToUserSquad) {
         const team = draft.teams[draft.userTeamId];
-        if (team && team.squadIds.length < 25 && !team.squadIds.includes(player.id)) {
-          team.squadIds.push(player.id);
-          set({
-            toast: `${player.name} added to your squad and database.`,
-          });
-        } else if (team) {
-          set({
-            toast: `${player.name} added to the database (squad full — sign them via Auction/Transfers).`,
-          });
-        } else {
-          set({ toast: `${player.name} added to the player database.` });
+        if (!team) {
+          set({ toast: `${nextPlayer.name} added to the player database.` });
+          return;
         }
+        const overseasCount = team.squadIds.filter((id) => draft.players[id]?.isOverseas).length;
+        if (team.squadIds.length >= MAX_SQUAD_SIZE) {
+          nextPlayer.contract = { teamId: null, salaryCr: 0, yearsRemaining: 0 };
+          if (!draft.domesticPoolIds.includes(nextPlayer.id)) draft.domesticPoolIds.push(nextPlayer.id);
+          set({ toast: `${nextPlayer.name} added as free agent (squad full at ${MAX_SQUAD_SIZE}).` });
+          return;
+        }
+        if (nextPlayer.isOverseas && overseasCount >= MAX_OVERSEAS) {
+          nextPlayer.contract = { teamId: null, salaryCr: 0, yearsRemaining: 0 };
+          if (!draft.domesticPoolIds.includes(nextPlayer.id)) draft.domesticPoolIds.push(nextPlayer.id);
+          set({ toast: `${nextPlayer.name} added as free agent (overseas cap ${MAX_OVERSEAS} reached).` });
+          return;
+        }
+        if (team.finances.purseRemainingCr < nextPlayer.basePriceCr) {
+          nextPlayer.contract = { teamId: null, salaryCr: 0, yearsRemaining: 0 };
+          if (!draft.domesticPoolIds.includes(nextPlayer.id)) draft.domesticPoolIds.push(nextPlayer.id);
+          set({ toast: `${nextPlayer.name} added as free agent (insufficient purse).` });
+          return;
+        }
+
+        nextPlayer.contract = {
+          teamId: team.id,
+          salaryCr: nextPlayer.basePriceCr,
+          yearsRemaining: 1,
+        };
+        team.squadIds.push(nextPlayer.id);
+        team.finances.playerWagesCr = Number(
+          team.squadIds.reduce((s, id) => s + (draft.players[id]?.contract.salaryCr ?? 0), 0).toFixed(2)
+        );
+        recomputePurse(team);
+        set({
+          toast: `${nextPlayer.name} signed to ${team.shortName} (₹${nextPlayer.basePriceCr.toFixed(2)} Cr, 1 yr).`,
+        });
       } else {
-        set({ toast: `${player.name} added to the player database (free agent).` });
+        nextPlayer.contract = { teamId: null, salaryCr: 0, yearsRemaining: 0 };
+        if (!draft.domesticPoolIds.includes(nextPlayer.id)) draft.domesticPoolIds.push(nextPlayer.id);
+        set({ toast: `${nextPlayer.name} added to the player database (free agent).` });
       }
     });
   },
-}));
+})));

@@ -103,6 +103,8 @@ export function phaseOf(over: number, totalOvers: number): PhaseInfo {
   return { isPowerplay, isDeath, ppOvers, deathStart, key: isDeath ? 'deathOvers' : isPowerplay ? 'powerplay' : 'middleOvers' };
 }
 
+export type BowlerPlan = 'NORMAL' | 'YORKERS' | 'SHORT' | 'INTO_PADS' | 'WIDE_LINE';
+
 export interface BallEnv {
   over: number;
   totalOvers: number;
@@ -119,6 +121,7 @@ export interface BallEnv {
   nonStriker: Player;
   bowler: Player;
   keeper: Player;
+  strikerComposureShift?: number;
   /** Everyone in the field including the bowler and keeper. */
   fielders: Player[];
   venue: Venue;
@@ -133,6 +136,7 @@ export interface BallEnv {
   bowlNorm: BowlNorm;
   batReviewsLeft: number;
   fieldReviewsLeft: number;
+  bowlerPlan?: BowlerPlan;
 }
 
 export interface DeliveryResult {
@@ -222,13 +226,14 @@ export function batterIntent(env: BallEnv): { aggr: number; risk: number; intent
 
   // Chasing: the gap between the required rate and what is normal here drives intent.
   let gap = 0;
+  const effComposure = clamp(env.striker.mental.composure + (env.strikerComposureShift ?? 0), 1, 99);
   if (env.targetRuns !== undefined) {
     const ballsLeft = Math.max(1, env.totalOvers * 6 - env.legalBalls);
     const rrr = ((env.targetRuns - env.totalRuns) / ballsLeft) * 6;
     gap = clamp(rrr - env.expectedRpo, -4, 6);
     aggr *= Math.exp(STAT_MODEL.chaseAggr * gap);
     risk *= Math.exp(STAT_MODEL.chaseRisk * gap);
-    if (rrr > 11.5) risk *= clamp(1.06 - (env.striker.mental.composure - 65) * 0.004, 0.9, 1.2);
+    if (rrr > 11.5) risk *= clamp(1.06 - (effComposure - 65) * 0.004, 0.9, 1.2);
   }
 
   // Freedom with wickets in hand.
@@ -237,7 +242,7 @@ export function batterIntent(env: BallEnv): { aggr: number; risk: number; intent
   // Rebuilding straight after a wicket.
   if (env.ballsSinceLastWicket < 12) {
     const t = env.ballsSinceLastWicket / 12;
-    const reb = clamp(0.8 - (env.striker.mental.composure - 70) * 0.002, 0.7, 0.88);
+    const reb = clamp(0.8 - (effComposure - 70) * 0.002, 0.7, 0.88);
     aggr *= reb + (1 - reb) * t;
     risk *= 0.78 + 0.22 * t;
   }
@@ -288,7 +293,14 @@ const DELIVERY_FX: Record<DeliveryType, { ok: Fx; miss: Fx }> = {
 
 type Mix = { type: DeliveryType; w: number }[];
 
-function deliveryMix(bowler: Player, isSpin: boolean, ph: PhaseInfo, cond: LiveConditions, intent: Intent): Mix {
+function deliveryMix(
+  bowler: Player,
+  isSpin: boolean,
+  ph: PhaseInfo,
+  cond: LiveConditions,
+  intent: Intent,
+  plan: BowlerPlan = 'NORMAL'
+): Mix {
   const b = bowler.bowling;
   if (isSpin) {
     const mix: Mix = [
@@ -298,6 +310,10 @@ function deliveryMix(bowler: Player, isSpin: boolean, ph: PhaseInfo, cond: LiveC
       { type: 'VARIATION', w: 0.1 + clamp((b.variations - 60) * 0.004, -0.04, 0.1) },
     ];
     if (intent === 'ATTACK' || intent === 'ALL_OUT') mix[2].w *= 1.4; // bowl flatter to hitters
+    if (plan === 'YORKERS') mix[2].w *= 2.2;
+    else if (plan === 'SHORT') mix[0].w *= 2.2;
+    else if (plan === 'INTO_PADS') mix[1].w *= 2.0;
+    else if (plan === 'WIDE_LINE') mix[3].w *= 2.2;
     return mix;
   }
   const base: Record<BowlPhase, number[]> = {
@@ -318,6 +334,10 @@ function deliveryMix(bowler: Player, isSpin: boolean, ph: PhaseInfo, cond: LiveC
     w[5] *= 1.3;
     w[3] *= 1.15;
   }
+  if (plan === 'YORKERS') w[4] *= 2.4;
+  else if (plan === 'SHORT') w[2] *= 2.4;
+  else if (plan === 'INTO_PADS') w[1] *= 2.1;
+  else if (plan === 'WIDE_LINE') w[5] *= 2.4;
   const types: DeliveryType[] = ['GOOD_LENGTH', 'FULL', 'SHORT', 'SLOWER', 'YORKER', 'WIDE_YORKER'];
   return types.map((type, i) => ({ type, w: w[i] }));
 }
@@ -401,9 +421,10 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
   const bowlerOvers = env.bowlerBalls / 6;
   const tiredPts = Math.max(0, bowlerOvers - 1.5) * (0.9 + 1.4 * cond.heatStress) * (1 - bowler.physical.stamina / 160) * 1.4;
   const formMod = (striker.form - 50) * 0.14 - (bowler.form - 50) * 0.12;
+  const moraleMod = (striker.morale - 50) * 0.05 - (bowler.morale - 50) * 0.05;
   const batFatigue = Math.max(0, striker.fatigue - 40) * 0.14 + Math.max(0, env.strikerBalls - 25) * 0.04 * (0.5 + cond.heatStress);
   const bowlFatigue = Math.max(0, bowler.fatigue - 40) * 0.16;
-  const ctxEdge = (formMod - batFatigue + bowlFatigue - tiredPts) / 20; // + helps the batter
+  const ctxEdge = (formMod + moraleMod - batFatigue + bowlFatigue - tiredPts) / 20; // + helps the batter
 
   const sm = getStatMatchup(striker, isSpin);
   const bm = getStatBowlingMatchup(bowler, ph.key);
@@ -443,7 +464,7 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
   const lrCombo = env.striker.battingHand !== env.nonStriker.battingHand ? 1.03 : 1;
 
   // ---- delivery layer (mean-preserving) ----------------------------------
-  const mix = deliveryMix(bowler, isSpin, ph, cond, intent);
+  const mix = deliveryMix(bowler, isSpin, ph, cond, intent, env.bowlerPlan ?? 'NORMAL');
   const wsum = mix.reduce((s, m) => s + m.w, 0);
   const mean: Fx = { wk: 0, four: 0, six: 0, one: 0, wide: 0, nb: 0 };
   const keys: (keyof Fx)[] = ['wk', 'four', 'six', 'one', 'wide', 'nb'];

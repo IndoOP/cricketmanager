@@ -1,18 +1,64 @@
 @import "tailwindcss";
 
 @layer base {
+  html {
+    font-size: 16px;
+  }
   body {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-variant-numeric: tabular-nums;
+    background-color: var(--bn-bg);
+    color: var(--bn-text);
   }
 
-  /* Dynamic team accent colors (set from JS in App.tsx) */
+  /* Broadcast Night design tokens */
   :root {
-    --ui-accent: #10b981;
-    --ui-accent-hover: #059669;
-    --ui-accent-text: #064e3b;
-    --ui-accent-soft: rgba(16, 185, 129, 0.12);
-    --ui-accent-border: rgba(16, 185, 129, 0.35);
+    --bn-bg: #070B14;
+    --bn-surface: #0D1424;
+    --bn-surface-2: #131C31;
+    --bn-border: rgba(148, 163, 184, 0.16);
+    --bn-text: #F1F5F9;
+    --bn-muted: #94A3B8;
+    --bn-crimson: #E11D48;
+    --bn-crimson-hover: #BE123C;
+    --bn-crimson-soft: rgba(225, 29, 72, 0.14);
+    --bn-floodlight: rgba(56, 189, 248, 0.08);
+    --club-primary: #E11D48;
+    --club-secondary: #F43F5E;
+    --ui-accent: #E11D48;
+    --ui-accent-hover: #BE123C;
+    --ui-accent-text: #FFFFFF;
+    --ui-accent-soft: rgba(225, 29, 72, 0.14);
+    --ui-accent-border: rgba(225, 29, 72, 0.4);
+  }
+
+  /* Optional Day Match cream theme */
+  html.day-match {
+    --bn-bg: #FAF6EE;
+    --bn-surface: #FFFFFF;
+    --bn-surface-2: #F3ECE0;
+    --bn-border: rgba(15, 23, 42, 0.14);
+    --bn-text: #0F172A;
+    --bn-muted: #475569;
+    --bn-floodlight: rgba(225, 29, 72, 0.05);
+  }
+  html.day-match body {
+    background-color: var(--bn-bg);
+    color: var(--bn-text);
+  }
+
+  /* Reduced motion & color-blind safe modes */
+  html.reduced-motion *,
+  html.reduced-motion *::before,
+  html.reduced-motion *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  html.cb-safe {
+    --bn-crimson: #2563EB;
+    --bn-crimson-hover: #1D4ED8;
+    --bn-crimson-soft: rgba(37, 99, 235, 0.16);
   }
 
   /* Apply team accent to interactive elements that use the .accent-* utilities */
@@ -47,6 +93,31 @@
 }
 
 @layer utilities {
+  .font-display {
+    font-family: 'Barlow Condensed', 'Inter', sans-serif;
+    letter-spacing: 0.015em;
+  }
+  .scorebug-tag {
+    clip-path: polygon(8px 0%, 100% 0%, calc(100% - 8px) 100%, 0% 100%);
+  }
+  .seam-divider {
+    height: 1px;
+    background-image: repeating-linear-gradient(
+      90deg,
+      rgba(225, 29, 72, 0.6) 0px,
+      rgba(225, 29, 72, 0.6) 6px,
+      transparent 6px,
+      transparent 11px
+    );
+  }
+  .floodlight-glow {
+    background-image: radial-gradient(ellipse 80% 45% at 50% 0%, var(--bn-floodlight), transparent 70%);
+  }
+  .hero-panel {
+    background: linear-gradient(135deg, rgba(13, 20, 36, 0.96), rgba(7, 11, 20, 0.98));
+    border: 1px solid var(--bn-border);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 12px 32px -12px rgba(0, 0, 0, 0.65);
+  }
   .glass-card {
     @apply border border-white/10 bg-white/5 backdrop-blur-md shadow-lg;
   }

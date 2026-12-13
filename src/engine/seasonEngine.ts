@@ -11,17 +11,19 @@ import { SeededRNG } from './rng';
 import { accrueLiveBall, accrueLiveDismissal } from './battingStats';
 import { accrueLiveBowlingBall, refreshBowlingFromStats } from './bowlingStats';
 import { createInitialDatabase, autoPickPlayingXI } from '../data/dbLoader';
-import { validateXI, isSpinStyle, getPlayerOverall } from './playerUtils';
+import { DIFFICULTY_MODIFIERS, validateXI, isSpinStyle, getPlayerOverall, getTeamStrength, recomputePurse } from './playerUtils';
 import { syncPlayerRatingsFromCareerStats } from './statsRatingEngine';
 import { getPhaseForDay, isTrainingDay, SEASON_SCHEDULE } from './clock';
 import { simulateMatch, venueMatchesPlayed } from './matchEngine';
 import { phaseOf } from './ballModel';
-import { applyPostMatchCondition, processDailyTeamCondition, processOffSeasonProgression } from './trainingEngine';
+import { applyPostMatchCondition, processDailyTeamCondition, processMonthlyDevelopment, processOffSeasonProgression } from './trainingEngine';
 import { generateYouthIntake, processDailyScouting } from './scoutingEngine';
 import { fastForwardAuction, prepareRetentionPhase } from './auctionEngine';
 import { createEmptySeasonStats } from './playerUtils';
 import { generateAiTradeOffers, autoRespondAiOffers, assignAiTrainingPlans } from './tradeEngine';
 import { gameEvents } from './eventBus';
+import { computeSeasonAwards, evaluateAchievements } from './legacyEngine';
+import { pickContextualPressQuestion } from './pressPool';
 
 export function createInitialStandings(teams: Record<string, Team>): StandingsRow[] {
   return Object.keys(teams).map((teamId) => ({
@@ -133,7 +135,7 @@ export function createNewGame(options: {
   const standings = createInitialStandings(teams);
 
   const state: GameState = {
-    version: 2,
+    version: 3,
     saveId: `save_${Date.now()}`,
     saveName: `${teams[options.userTeamId].shortName} Career`,
     seed,
@@ -200,6 +202,11 @@ export function createNewGame(options: {
 
   if (!options.startAtLeague) {
     prepareRetentionPhase(state, 'MEGA');
+  }
+
+  if (options.startAtLeague) {
+    prepareRetentionPhase(state, 'MINI');
+    fastForwardAuction(state, rng);
   }
 
   state.rngState = rng.getState();
@@ -452,23 +459,101 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
   const userPlayed = fixture.homeTeamId === state.userTeamId || fixture.awayTeamId === state.userTeamId;
   if (userPlayed) {
     const userTeam = state.teams[state.userTeamId];
-    const delta = userWon ? 3 : -3;
-    userTeam.board.confidence = Math.max(10, Math.min(99, userTeam.board.confidence + delta));
+    const oppId = fixture.homeTeamId === state.userTeamId ? fixture.awayTeamId : fixture.homeTeamId;
+    const oppTeam = state.teams[oppId];
+    const ownStrength = getTeamStrength(userTeam, state.players).overall;
+    const oppStrength = oppTeam ? getTeamStrength(oppTeam, state.players).overall : ownStrength;
+    const expected = 1 / (1 + Math.pow(10, (oppStrength - ownStrength) / 15));
+    const matchOutcome = result.winnerId === null ? 0.5 : userWon ? 1 : 0;
+    const lossMult = matchOutcome < expected ? DIFFICULTY_MODIFIERS[state.difficulty ?? 'NORMAL'].boardLossMult : 1;
+    const delta = Number((8 * (matchOutcome - expected) * lossMult).toFixed(1));
+
+    userTeam.board.confidence = Math.max(5, Math.min(99, Number((userTeam.board.confidence + delta).toFixed(1))));
     userTeam.board.fanMood = Math.max(15, Math.min(99, userTeam.board.fanMood + (userWon ? 4 : -3)));
     gameEvents.emit('BOARD_CONFIDENCE_CHANGED', {
       teamId: userTeam.id,
       confidence: userTeam.board.confidence,
       delta,
     });
+
+    if (fixture.stage === 'LEAGUE') {
+      if (userTeam.board.ultimatum) {
+        const ult = userTeam.board.ultimatum;
+        ult.matchesLeft -= 1;
+        if (userWon) ult.winsSoFar += 1;
+        if (ult.winsSoFar >= ult.winsNeeded) {
+          userTeam.board.ultimatum = null;
+          userTeam.board.confidence = Math.max(40, userTeam.board.confidence + 8);
+          state.inbox.unshift({
+            id: `msg_ult_pass_${state.clock.day}`,
+            day: state.clock.day,
+            seasonNumber: state.clock.seasonNumber,
+            category: 'BOARD',
+            title: 'Board Ultimatum Survived',
+            body: `Strong results saved your job — the board has lifted the ultimatum.`,
+            isRead: false,
+          });
+        } else if (ult.matchesLeft <= 0) {
+          userTeam.board.ultimatum = null;
+          triggerSackingAndJobOffers(state, rng, 'You failed to hit the 3-win board ultimatum.');
+        }
+      } else if (userTeam.board.confidence < 30) {
+        userTeam.board.warningsIssued += 1;
+        userTeam.board.ultimatum = { matchesLeft: 5, winsNeeded: 3, winsSoFar: 0 };
+        state.inbox.unshift({
+          id: `msg_ult_warn_${state.clock.day}`,
+          day: state.clock.day,
+          seasonNumber: state.clock.seasonNumber,
+          category: 'BOARD',
+          title: 'Board Ultimatum: 3 Wins in 5 Matches',
+          body: `Board confidence has fallen to ${Math.round(userTeam.board.confidence)}%. Win at least 3 of your next 5 league matches or face dismissal.`,
+          isRead: false,
+        });
+      }
+    }
   }
 
   // 4. Advance Playoff bracket if applicable
   handlePlayoffProgression(state, fixture, result);
+  evaluateAchievements(state, { matchResult: result });
+
+  // Trim balls[] to keep save size compact (< 3 MB): drop for AI matches, keep last 3 user matches
+  if (!userPlayed) {
+    result.balls = [];
+  } else {
+    const userPlayedFixtures = state.fixtures.filter(
+      (f) => f.played && f.result && (f.homeTeamId === state.userTeamId || f.awayTeamId === state.userTeamId)
+    );
+    if (userPlayedFixtures.length > 3) {
+      for (const oldFix of userPlayedFixtures.slice(0, userPlayedFixtures.length - 3)) {
+        if (oldFix.result) oldFix.result.balls = [];
+      }
+    }
+  }
 
   gameEvents.emit('MATCH_PLAYED', {
     matchId: fixture.id,
     winnerId: result.winnerId,
     seasonNumber: state.clock.seasonNumber,
+  });
+}
+
+function triggerSackingAndJobOffers(state: GameState, rng: SeededRNG, reason: string): void {
+  state.sacked = true;
+  const candidates = rng
+    .shuffle(Object.values(state.teams).filter((t) => t.id !== state.userTeamId))
+    .slice(0, rng.int(1, 3));
+  state.jobOffers = candidates.map((t) => ({ teamId: t.id, target: t.board.target }));
+  state.inbox.unshift({
+    id: `msg_sacked_${state.clock.seasonNumber}_${state.clock.day}`,
+    day: state.clock.day,
+    seasonNumber: state.clock.seasonNumber,
+    category: 'BOARD',
+    title: 'Relieved of Duties — New Club Offers',
+    body: `${reason} Rival franchises have approached you with offers to take over.`,
+    isRead: false,
+    actionRequired: true,
+    jobOfferTeamIds: candidates.map((t) => t.id),
   });
 }
 
@@ -633,42 +718,24 @@ export function advanceSingleDay(state: GameState, autoSimUserMatch = false): {
 
   // Daily recovery & training condition (runs every day including off-season)
   processDailyTeamCondition(state, rng);
+  if (state.clock.day % 30 === 0) {
+    processMonthlyDevelopment(state, rng);
+  }
   processDailyScouting(state, rng);
 
-  // Periodic press conference every 14 days during league
+  // Periodic press conference every 14 days during league (20+ contextual question pool)
   if (state.clock.phase === 'LEAGUE' && state.clock.day % 14 === 0) {
+    const q = pickContextualPressQuestion(state, rng);
     state.inbox.unshift({
       id: `msg_press_${state.clock.seasonNumber}_${state.clock.day}`,
       day: state.clock.day,
       seasonNumber: state.clock.seasonNumber,
       category: 'MEDIA',
-      title: 'Mid-Season Press Conference',
-      body: 'Reporters ask how you assess your squad’s momentum heading into the next stretch of fixtures.',
+      title: q.title,
+      body: q.body,
       isRead: false,
       actionRequired: true,
-      pressOptions: [
-        {
-          id: 'confident',
-          label: '“We back our aggressive brand of cricket against anyone.”',
-          moraleDelta: 4,
-          confidenceDelta: 2,
-          fanMoodDelta: 4,
-        },
-        {
-          id: 'calm',
-          label: '“We’re taking it one game at a time and trusting the process.”',
-          moraleDelta: 2,
-          confidenceDelta: 3,
-          fanMoodDelta: 1,
-        },
-        {
-          id: 'demanding',
-          label: '“Our standards are high—we need sharper execution.”',
-          moraleDelta: -2,
-          confidenceDelta: 4,
-          fanMoodDelta: 2,
-        },
-      ],
+      pressOptions: q.options,
     });
   }
 
@@ -728,6 +795,39 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
 
   const sorted = sortStandings(state.standings);
   const userPos = sorted.findIndex((r) => r.teamId === state.userTeamId) + 1;
+  const awards = computeSeasonAwards(allPlayers);
+
+  // Increment careerStats.titles for championship squad & careerStats.seasons + seasonHistory
+  const champTeam = state.teams[champId];
+  if (champTeam) {
+    for (const pid of champTeam.squadIds) {
+      if (state.players[pid]) state.players[pid].careerStats.titles += 1;
+    }
+  }
+  for (const p of Object.values(state.players)) {
+    if (p.seasonStats.matches > 0) {
+      p.careerStats.seasons += 1;
+      if (!p.seasonHistory) p.seasonHistory = [];
+      p.seasonHistory.push({
+        seasonNumber: state.clock.seasonNumber,
+        teamId: p.contract.teamId,
+        matches: p.seasonStats.matches,
+        runs: p.seasonStats.runs,
+        balls: p.seasonStats.balls,
+        wickets: p.seasonStats.wickets,
+        economy:
+          p.seasonStats.ballsBowled > 0
+            ? Number((p.seasonStats.runsConceded / (p.seasonStats.ballsBowled / 6)).toFixed(2))
+            : 0,
+        strikeRate:
+          p.seasonStats.balls > 0
+            ? Number(((p.seasonStats.runs / p.seasonStats.balls) * 100).toFixed(1))
+            : 0,
+        mvpPoints: p.seasonStats.mvpPoints,
+      });
+      if (p.seasonHistory.length > 15) p.seasonHistory = p.seasonHistory.slice(-15);
+    }
+  }
 
   state.history.push({
     seasonNumber: state.clock.seasonNumber,
@@ -739,7 +839,10 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
     purpleCapWickets: purpleCap?.seasonStats.wickets ?? 0,
     mvpPlayerId: mvp?.id ?? '',
     userFinishPosition: userPos,
+    ...awards,
   });
+
+  evaluateAchievements(state);
 
   // Update season records
   if (orangeCap && (!state.records.mostSeasonRuns || orangeCap.seasonStats.runs > state.records.mostSeasonRuns.runs)) {
@@ -760,21 +863,72 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
     };
   }
 
-  // Board evaluation & finances
+  // Board evaluation, secondary objectives, reputation & job offers
   const userTeam = state.teams[state.userTeamId];
-  const targetMet =
-    (userTeam.board.target === 'WIN_TITLE' && champId === userTeam.id) ||
-    (userTeam.board.target === 'MAKE_PLAYOFFS' && userPos <= 4) ||
-    (userTeam.board.target === 'MID_TABLE' && userPos <= 6) ||
-    userTeam.board.target === 'DEVELOP_YOUTH';
+  const targetTier =
+    userTeam.board.target === 'WIN_TITLE'
+      ? 1
+      : userTeam.board.target === 'MAKE_PLAYOFFS'
+      ? 2
+      : userTeam.board.target === 'MID_TABLE'
+      ? 3
+      : 4;
+  const actualTier = champId === userTeam.id ? 1 : userPos <= 4 ? 2 : userPos <= 6 ? 3 : 4;
+  const tiersMissed = Math.max(0, actualTier - targetTier);
+  const lossMult = DIFFICULTY_MODIFIERS[state.difficulty ?? 'NORMAL'].boardLossMult;
+  const primaryDelta = tiersMissed === 0 ? 15 : -12 * tiersMissed * lossMult;
+
+  const uncappedObjMet = userTeam.squadIds.some(
+    (id) => state.players[id]?.isUncapped && state.players[id].seasonStats.matches >= 8
+  );
+  const budgetObjMet = userTeam.finances.purseRemainingCr >= 0 && userTeam.finances.clubBalanceCr >= 20;
+  const secondaryDelta = (uncappedObjMet ? 5 : -5) + (budgetObjMet ? 5 : -5);
 
   userTeam.board.confidence = Math.max(
-    15,
-    Math.min(99, userTeam.board.confidence + (targetMet ? 12 : -15))
+    5,
+    Math.min(99, Number((userTeam.board.confidence + primaryDelta + secondaryDelta).toFixed(1)))
   );
+  userTeam.board.missedTargetsStreak = tiersMissed > 0 ? (userTeam.board.missedTargetsStreak ?? 0) + 1 : 0;
 
-  // Annual financial settlement
+  const seasonScore = Math.max(10, Math.min(100, 100 - (userPos - 1) * 9 + (champId === userTeam.id ? 15 : 0)));
+  state.managerReputation = Number((0.7 * (state.managerReputation ?? 50) + 0.3 * seasonScore).toFixed(1));
+
+  if (userTeam.board.missedTargetsStreak >= 2 && userTeam.board.confidence < 25) {
+    triggerSackingAndJobOffers(state, rng, 'Repeated missed board targets with low confidence led to dismissal.');
+  } else if (state.managerReputation >= 72) {
+    const offerTeams = rng
+      .shuffle(Object.values(state.teams).filter((t) => t.id !== state.userTeamId))
+      .slice(0, rng.int(1, 3));
+    state.jobOffers = offerTeams.map((t) => ({ teamId: t.id, target: t.board.target }));
+    if (offerTeams.length > 0) {
+      state.inbox.unshift({
+        id: `msg_offers_${state.clock.seasonNumber}`,
+        day: state.clock.day,
+        seasonNumber: state.clock.seasonNumber,
+        category: 'BOARD',
+        title: 'Franchise Job Offers',
+        body: `Your strong reputation (${state.managerReputation}/100) attracted offers from: ${offerTeams.map((t) => t.name).join(', ')}.`,
+        isRead: false,
+        actionRequired: true,
+        jobOfferTeamIds: offerTeams.map((t) => t.id),
+      });
+    }
+  }
+
+  // Annual financial settlement (full net, growing upkeep/staff wages, brand/position revenues, 150 Cr dividend cap)
+  const maxBrand = Math.max(1, ...Object.values(state.teams).map((tm) => tm.board.brandValueCr));
+  const posByTeam = new Map<string, number>();
+  sorted.forEach((row, idx) => posByTeam.set(row.teamId, idx + 1));
+
   for (const t of Object.values(state.teams)) {
+    const pos = posByTeam.get(t.id) ?? 6;
+    const posMult = 1 + (5.5 - pos) * 0.04;
+    t.finances.facilityUpkeepCr = computeFacilityUpkeep(t.facilities);
+    for (const st of t.staff) {
+      st.salaryCr = Number(Math.max(st.salaryCr, computeStaffSalary(st.rating)).toFixed(2));
+    }
+    t.finances.staffWagesCr = Number(t.staff.reduce((s, st) => s + st.salaryCr, 0).toFixed(2));
+
     const net =
       t.finances.centralRightsCr +
       t.finances.sponsorRevenueCr +
@@ -784,14 +938,24 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
       t.finances.playerWagesCr -
       t.finances.staffWagesCr -
       t.finances.facilityUpkeepCr;
-    t.finances.clubBalanceCr = Number((t.finances.clubBalanceCr + net * 0.25).toFixed(2));
+    t.finances.clubBalanceCr = Number(Math.max(0, t.finances.clubBalanceCr + net).toFixed(2));
+    if (t.finances.clubBalanceCr > ECONOMY_CONFIG.ownerDividendCapCr) {
+      t.finances.clubBalanceCr = ECONOMY_CONFIG.ownerDividendCapCr;
+    }
+
+    // Next season's central rights & sponsor revenue scale with league finish & brand value
+    t.finances.sponsorRevenueCr = Number(
+      (ECONOMY_CONFIG.baseSponsorCr * (0.7 + 0.6 * (t.board.brandValueCr / maxBrand))).toFixed(2)
+    );
+    t.finances.centralRightsCr = Number((ECONOMY_CONFIG.baseCentralRightsCr * posMult).toFixed(2));
     t.finances.ticketRevenueCr = 0;
     t.finances.prizeMoneyCr = 0;
   }
 
-  // Off-season aging, retirements, youth intake, reset season stats
+  // Finalize any partial-month XP, then run off-season aging, retirements, youth intake
+  processMonthlyDevelopment(state, rng);
   const retired = processOffSeasonProgression(state, rng);
-  generateYouthIntake(state, rng, 25);
+  generateYouthIntake(state, rng, Math.max(20, retired.length));
   offSeasonGrooming(state);
 
   // AI squads assign their own training optimally each off-season.
@@ -808,7 +972,7 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
         if (t) {
           t.squadIds = t.squadIds.filter((id) => id !== p.id);
           t.finances.playerWagesCr = Number(Math.max(0, t.finances.playerWagesCr - p.contract.salaryCr).toFixed(2));
-          t.finances.purseRemainingCr = Number((t.finances.salaryCapCr - t.finances.playerWagesCr).toFixed(2));
+          recomputePurse(t);
         }
         p.contract.teamId = null;
       }
@@ -844,73 +1008,22 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
  * Post-match grooming growth: small attribute increases for uncapped/prospect players
  * based on match performance, capped by hidden.potential and developmentRate.
  */
-export function applyGroomingGrowth(state: GameState, result: MatchResult, matchedPlayerIds: Set<string>): void {
-  const batPerf = new Map<string, { runs: number; balls: number; sr: number }>();
-  const bowlPerf = new Map<string, { balls: number; runs: number; wickets: number; economy: number }>();
-
-  for (const inn of [result.innings1, result.innings2]) {
-    for (const b of inn.batters) {
-      batPerf.set(b.playerId, { runs: b.runs, balls: b.balls, sr: b.balls > 0 ? (b.runs / b.balls) * 100 : 0 });
-    }
-    for (const bw of inn.bowlers) {
-      bowlPerf.set(bw.playerId, { balls: bw.balls, runs: bw.runs, wickets: bw.wickets, economy: bw.economy });
-  }}
-
+export function applyGroomingGrowth(state: GameState, _result: MatchResult, matchedPlayerIds: Set<string>): void {
   for (const pid of matchedPlayerIds) {
     const p = state.players[pid];
     if (!p || !p.grooming) continue;
     const g = p.grooming;
     const cap = p.hidden.potential;
-    const dev = p.hidden.developmentRate;
-    const step = Math.max(1, Math.floor(dev / 20));
-    let grew = false;
-
-    const bp = batPerf.get(pid);
-    if (bp && bp.balls > 0) {
-      const vsSpin = g.spinBallsFaced > g.paceBallsFaced;
-      if (bp.runs >= 30) {
-        if (vsSpin) { if (p.batting.vsSpin < cap) p.batting.vsSpin = Math.min(cap, p.batting.vsSpin + step); grew = true; }
-        else { if (p.batting.vsPace < cap) p.batting.vsPace = Math.min(cap, p.batting.vsPace + step); grew = true; }
-      }
-      if (bp.sr >= 140) {
-        if (p.batting.power < cap) p.batting.power = Math.min(cap, p.batting.power + step); grew = true;
-      }
-      if (bp.runs >= 50) {
-        if (p.batting.temperament < cap) p.batting.temperament = Math.min(cap, p.batting.temperament + step); grew = true;
-      }
-    }
-
-    const bwp = bowlPerf.get(pid);
-    if (bwp && bwp.balls > 0) {
-      if (bwp.wickets >= 2) {
-        if (p.bowling.deathSkill < cap) p.bowling.deathSkill = Math.min(cap, p.bowling.deathSkill + step); grew = true;
-      }
-      if (bwp.economy < 8.5 && bwp.economy > 0) {
-        if (p.bowling.accuracy < cap) p.bowling.accuracy = Math.min(cap, p.bowling.accuracy + step); grew = true;
-      }
-      if (bwp.wickets >= 3) {
-        const st = p.bowlingStyle;
-        if (st === 'OB' || st === 'LB' || st === 'SLA' || st === 'LWS') {
-          if (p.bowling.spin < cap) p.bowling.spin = Math.min(cap, p.bowling.spin + step);
-        } else {
-          if (p.bowling.speed < cap) p.bowling.speed = Math.min(cap, p.bowling.speed + step);
-        }
-        grew = true;
-      }
-    }
-
-    if (grew) {
-      g.potentialRealized = Math.min(100, Math.round((getPlayerOverall(p) / cap) * 100));
-      const prevOvr = g.growthHistory.length > 0 ? g.growthHistory[g.growthHistory.length - 1] : getPlayerOverall(p);
-      g.growthHistory.push(getPlayerOverall(p));
-      if (g.growthHistory.length > 10) g.growthHistory = g.growthHistory.slice(-10);
-    }
+    const ovr = getPlayerOverall(p);
+    g.potentialRealized = Math.min(100, Math.round((ovr / Math.max(1, cap)) * 100));
+    g.growthHistory.push(ovr);
+    if (g.growthHistory.length > 10) g.growthHistory = g.growthHistory.slice(-10);
   }
 }
 
 /**
- * Off-season grooming step: training-based growth for uncapped/developing players,
- * plus stage promotion (PROSPECT -> DEVELOPING -> BREAKOUT -> STAR).
+ * Off-season grooming step: updates grooming stage metadata
+ * (PROSPECT -> DEVELOPING -> BREAKOUT -> STAR) without direct attribute mutations.
  */
 export function offSeasonGrooming(state: GameState): void {
   const day = state.clock.day;
@@ -918,41 +1031,19 @@ export function offSeasonGrooming(state: GameState): void {
     if (!p.grooming || p.grooming.stage === 'RELEASED' || p.grooming.stage === 'STAR') continue;
     const g = p.grooming;
     const cap = p.hidden.potential;
-    const dev = p.hidden.developmentRate;
-    const step = Math.max(1, Math.floor(dev / 15));
     g.seasonsTracked++;
 
-    // Training-focus based growth
     const plan = state.teams[p.contract.teamId ?? '']?.trainingPlans[p.id];
     const focus = plan?.focus ?? 'NONE';
     g.trainingFocusHistory.push(focus);
     if (g.trainingFocusHistory.length > 5) g.trainingFocusHistory = g.trainingFocusHistory.slice(-5);
 
-    let grew = false;
-    if (focus === 'BATTING_PACE' && p.batting.vsPace < cap) { p.batting.vsPace = Math.min(cap, p.batting.vsPace + step); grew = true; }
-    if (focus === 'BATTING_SPIN' && p.batting.vsSpin < cap) { p.batting.vsSpin = Math.min(cap, p.batting.vsSpin + step); grew = true; }
-    if (focus === 'POWER_HITTING' && p.batting.power < cap) { p.batting.power = Math.min(cap, p.batting.power + step); grew = true; }
-    if (focus === 'BOWLING_ACCURACY' && p.bowling.accuracy < cap) { p.bowling.accuracy = Math.min(cap, p.bowling.accuracy + step); grew = true; }
-    if (focus === 'DEATH_BOWLING' && p.bowling.deathSkill < cap) { p.bowling.deathSkill = Math.min(cap, p.bowling.deathSkill + step); grew = true; }
-    if (focus === 'FITNESS' && p.physical.fitness < 100) { p.physical.fitness = Math.min(100, p.physical.fitness + step); grew = true; }
-    if (focus === 'REST' && p.fatigue > 0) { p.fatigue = Math.max(0, p.fatigue - 10); grew = true; }
-
-    // Experience-based growth from balls faced/bowled
-    if (g.ballsFaced > 200) {
-      if (p.batting.timing < cap) { p.batting.timing = Math.min(cap, p.batting.timing + step); grew = true; }
-    }
-    if (g.ballsBowled > 200) {
-      if (p.bowling.variations < cap) { p.bowling.variations = Math.min(cap, p.bowling.variations + step); grew = true; }
-    }
-
-    if (grew) {
-      g.potentialRealized = Math.min(100, Math.round((getPlayerOverall(p) / cap) * 100));
-      g.growthHistory.push(getPlayerOverall(p));
-      if (g.growthHistory.length > 10) g.growthHistory = g.growthHistory.slice(-10);
-    }
+    const ovr = getPlayerOverall(p);
+    g.potentialRealized = Math.min(100, Math.round((ovr / Math.max(1, cap)) * 100));
+    g.growthHistory.push(ovr);
+    if (g.growthHistory.length > 10) g.growthHistory = g.growthHistory.slice(-10);
 
     // Stage promotion
-    const ovr = getPlayerOverall(p);
     if (g.stage === 'PROSPECT' && ovr >= 65 && g.seasonsTracked >= 1) {
       g.stage = 'DEVELOPING';
       g.potentialRealized = Math.min(100, Math.round((ovr / cap) * 100));
@@ -966,6 +1057,60 @@ export function offSeasonGrooming(state: GameState): void {
     if (ovr >= cap) g.ceilingReached = true;
     g.lastGrowthDay = day;
   }
+}
+
+export const ECONOMY_CONFIG = {
+  facilityUpkeepExponent: 1.6,
+  facilityUpkeepScale: 0.8,
+  ownerDividendCapCr: 150,
+  baseSponsorCr: 45,
+  baseCentralRightsCr: 90,
+  staffUpgradeBaseCostCr: 2,
+  staffUpgradePerRatingCr: 0.25,
+} as const;
+
+export function computeFacilityUpkeep(facilities: Team['facilities']): number {
+  const levels = [
+    facilities.trainingGround,
+    facilities.medicalCenter,
+    facilities.academy,
+    facilities.stadium,
+  ];
+  const sum = levels.reduce((s, lv) => s + Math.pow(Math.max(1, lv), ECONOMY_CONFIG.facilityUpkeepExponent), 0);
+  return Number((sum * ECONOMY_CONFIG.facilityUpkeepScale).toFixed(2));
+}
+
+export function computeStaffSalary(rating: number): number {
+  return Number((0.4 + Math.max(0, rating - 55) * 0.06).toFixed(2));
+}
+
+export function upgradeStaffMemberInState(
+  state: GameState,
+  teamId: string,
+  staffId: string
+): { ok: boolean; error?: string; costCr?: number; newRating?: number } {
+  const team = state.teams[teamId];
+  if (!team) return { ok: false, error: 'Team not found.' };
+  const staff = team.staff.find((s) => s.id === staffId);
+  if (!staff) return { ok: false, error: 'Staff member not found.' };
+  if (staff.rating >= 96) {
+    return { ok: false, error: `${staff.name} is already world-class (${staff.rating}).` };
+  }
+  if (staff.lastUpgradedSeason === state.clock.seasonNumber) {
+    return { ok: false, error: `${staff.name} has already been upgraded this season.` };
+  }
+  const cost = Number(
+    (ECONOMY_CONFIG.staffUpgradeBaseCostCr + Math.max(0, staff.rating - 60) * ECONOMY_CONFIG.staffUpgradePerRatingCr).toFixed(2)
+  );
+  if (team.finances.clubBalanceCr < cost) {
+    return { ok: false, error: `Insufficient club balance (needs ₹${cost.toFixed(2)} Cr).` };
+  }
+  team.finances.clubBalanceCr = Number((team.finances.clubBalanceCr - cost).toFixed(2));
+  staff.rating = Math.min(96, staff.rating + 5);
+  staff.salaryCr = Number(Math.max(staff.salaryCr + 0.3, computeStaffSalary(staff.rating)).toFixed(2));
+  staff.lastUpgradedSeason = state.clock.seasonNumber;
+  team.finances.staffWagesCr = Number(team.staff.reduce((s, st) => s + st.salaryCr, 0).toFixed(2));
+  return { ok: true, costCr: cost, newRating: staff.rating };
 }
 
 export function upgradeFacility(
@@ -983,6 +1128,6 @@ export function upgradeFacility(
   }
   team.finances.clubBalanceCr = Number((team.finances.clubBalanceCr - cost).toFixed(2));
   team.facilities[facility] = current + 1;
-  team.finances.facilityUpkeepCr = Number((team.finances.facilityUpkeepCr + 1.5).toFixed(2));
+  team.finances.facilityUpkeepCr = computeFacilityUpkeep(team.facilities);
   return { ok: true };
 }

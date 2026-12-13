@@ -3,6 +3,7 @@ import { Player, PlayerCareerStats } from './types';
 import { isBowlerOption, isSpinStyle } from './playerUtils';
 import { refreshBattingFromStats } from './battingStats';
 import { refreshBowlingFromStats } from './bowlingStats';
+import { ensureRatingLayers, recomputeRatings, setBaseRating } from './ratingLayers';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(v)));
@@ -137,125 +138,120 @@ export function deriveCareerStatsFromAttributes(p: Player, rng: SeededRNG): Play
  * using sample-size Bayesian shrinkage so stats drive match performance.
  */
 export function syncPlayerRatingsFromCareerStats(p: Player): void {
+  ensureRatingLayers(p);
+  const base = p.baseRatings!;
+
   // Players with real pace/spin splits are fully stat-driven for batting (see battingStats.ts).
   if (p.battingProfile) {
     refreshBattingFromStats(p);
   } else {
     const cs = p.careerStats;
-    if (!cs || cs.matches <= 0) return;
+    if (!cs || cs.matches <= 0) {
+      if (p.bowlingProfile) refreshBowlingFromStats(p);
+      return;
+    }
 
     const isPureBowler = p.role === 'PACE_BOWLER' || p.role === 'SPIN_BOWLER';
     const isAllRounder = p.role === 'ALL_ROUNDER_PACE' || p.role === 'ALL_ROUNDER_SPIN';
 
     // --- 1. Batting Ratings from Career Stats ---
     if (cs.innings > 0 && cs.balls > 0) {
-    const dismissals = Math.max(1, cs.innings - cs.notOuts);
-    const rawAvg = cs.runs / dismissals;
-    const rawSR = (cs.runs / cs.balls) * 100;
-    const milestoneRate = (cs.hundreds * 2 + cs.fifties) / cs.innings;
-    const boundaryRate = (cs.fours * 4 + cs.sixes * 6) / Math.max(1, cs.runs);
+      const dismissals = Math.max(1, cs.innings - cs.notOuts);
+      const rawAvg = cs.runs / dismissals;
+      const rawSR = (cs.runs / cs.balls) * 100;
+      const milestoneRate = (cs.hundreds * 2 + cs.fifties) / cs.innings;
+      const boundaryRate = (cs.fours * 4 + cs.sixes * 6) / Math.max(1, cs.runs);
 
-    const priorAvg = isPureBowler ? 8 : isAllRounder ? 20 : 23;
-    const priorSR = isPureBowler ? 112 : 124;
-    const sampleWeight = Math.min(1, cs.innings / 22);
+      const priorAvg = isPureBowler ? 8 : isAllRounder ? 20 : 23;
+      const priorSR = isPureBowler ? 112 : 124;
+      const sampleWeight = Math.min(1, cs.innings / 22);
 
-    const effAvg = priorAvg * (1 - sampleWeight) + rawAvg * sampleWeight;
-    const effSR = priorSR * (1 - sampleWeight) + rawSR * sampleWeight;
+      const effAvg = priorAvg * (1 - sampleWeight) + rawAvg * sampleWeight;
+      const effSR = priorSR * (1 - sampleWeight) + rawSR * sampleWeight;
 
-    // Map effAvg (10..40) -> 38..93 and effSR (110..165) -> 77.5..97
-    const avgScore = 38 + (effAvg - 10) * 1.82;
-    const srScore = 77.5 + (effSR - 110) * 0.70;
-    const milestoneBonus = Math.min(7, milestoneRate * 22) * sampleWeight;
-    const boundaryBonus = Math.min(6, Math.max(0, (boundaryRate - 0.52) * 28)) * sampleWeight;
+      // Map effAvg (10..40) -> 38..85 and effSR (110..165) -> 62..92
+      const avgScore = 38 + (effAvg - 10) * 1.55;
+      const srScore = 62 + (effSR - 110) * 0.55;
+      const milestoneBonus = Math.min(6, milestoneRate * 18) * sampleWeight;
+      const boundaryBonus = Math.min(5, Math.max(0, (boundaryRate - 0.52) * 22)) * sampleWeight;
 
-    const coreBat = avgScore * 0.54 + srScore * 0.46 + milestoneBonus * 0.35;
+      const coreBat = avgScore * 0.54 + srScore * 0.46 + milestoneBonus * 0.35;
 
-    // Preserve subtle vsPace vs vsSpin specialization ratio if already set
-    const paceBias = p.batting.vsPace - p.batting.vsSpin;
-    const clampedBias = Math.max(-6, Math.min(6, paceBias));
+      // Preserve subtle vsPace vs vsSpin specialization ratio from baseRatings
+      const paceBias = (base['batting.vsPace'] ?? p.batting.vsPace) - (base['batting.vsSpin'] ?? p.batting.vsSpin);
+      const clampedBias = Math.max(-6, Math.min(6, paceBias));
 
-    p.batting.vsPace = clamp(coreBat + clampedBias * 0.5, 22, 96);
-    p.batting.vsSpin = clamp(coreBat - clampedBias * 0.5, 22, 96);
-    p.batting.timing = clamp(avgScore * 0.48 + srScore * 0.52 + milestoneBonus * 0.35, 22, 96);
-    p.batting.power = clamp(srScore * 0.72 + avgScore * 0.28 + boundaryBonus, 20, 96);
-    p.batting.temperament = clamp(avgScore * 0.80 + milestoneBonus * 1.1 + (isPureBowler ? 0 : 8), 25, 95);
-  }
-
-  // --- 2. Bowling Ratings ---
-  if (p.bowlingProfile) {
-    refreshBowlingFromStats(p);
-  } else if (isBowlerOption(p) && cs.ballsBowled >= 12) {
-    const overs = cs.ballsBowled / 6;
-    const rawEcon = cs.runsConceded / Math.max(1, overs);
-    const rawSR = cs.ballsBowled / Math.max(1, cs.wickets);
-    const rawBowlAvg = cs.runsConceded / Math.max(1, cs.wickets);
-    const haulBonus = Math.min(6, ((cs.fourWickets ?? 0) * 1.5 + (cs.fiveWickets ?? 0) * 3) / Math.max(1, overs / 60));
-
-    const priorEcon = isPureBowler ? 8.6 : 9.1;
-    const priorSR = isPureBowler ? 23.0 : 25.5;
-    const priorBowlAvg = isPureBowler ? 33.0 : 38.0;
-    const bowlWeight = Math.min(1, overs / 45);
-
-    const effEcon = priorEcon * (1 - bowlWeight) + rawEcon * bowlWeight;
-    const effSR = priorSR * (1 - bowlWeight) + rawSR * bowlWeight;
-    const effBowlAvg = priorBowlAvg * (1 - bowlWeight) + rawBowlAvg * bowlWeight;
-
-    // Lower economy (6.5..9.5) -> higher accuracy (87..42)
-    const econScore = 87 - (effEcon - 6.5) * 15.0;
-    // Lower SR (14..28) -> higher wicket-taking (104..62)
-    const srScore = 104 - (effSR - 14.0) * 3.0;
-    // Lower BowlAvg (16..40) -> higher overall bowling (101..59)
-    const avgScore = 101 - (effBowlAvg - 16.0) * 1.75;
-
-    const coreBowl = econScore * 0.36 + srScore * 0.34 + avgScore * 0.30 + haulBonus;
-
-    p.bowling.accuracy = clamp(econScore * 0.72 + avgScore * 0.28, 35, 96);
-    p.bowling.variations = clamp(coreBowl * 0.96 + haulBonus * 0.5, 35, 95);
-    p.bowling.deathSkill = clamp(econScore * 0.55 + srScore * 0.45, 35, 95);
-
-    if (isSpinStyle(p.bowlingStyle)) {
-      p.bowling.spin = clamp(srScore * 0.52 + avgScore * 0.48 + haulBonus * 0.4, 38, 96);
-    } else {
-      p.bowling.speed = clamp(srScore * 0.50 + avgScore * 0.50 + haulBonus * 0.3, 40, 96);
-      p.bowling.swing = clamp(coreBowl * 0.95, 35, 95);
-      p.bowling.seam = clamp(coreBowl * 0.95, 35, 95);
+      setBaseRating(p, 'batting.vsPace', clamp(coreBat + clampedBias * 0.5, 22, 88));
+      setBaseRating(p, 'batting.vsSpin', clamp(coreBat - clampedBias * 0.5, 22, 88));
+      setBaseRating(p, 'batting.timing', clamp(avgScore * 0.48 + srScore * 0.52 + milestoneBonus * 0.35, 22, 88));
+      setBaseRating(p, 'batting.power', clamp(srScore * 0.72 + avgScore * 0.28 + boundaryBonus, 20, 88));
+      setBaseRating(p, 'batting.temperament', clamp(avgScore * 0.80 + milestoneBonus * 1.1 + (isPureBowler ? 0 : 8), 25, 88));
     }
-  }
 
-  // --- 3. Fielding & Mental Ratings from Career Stats ---
-  const catchesPerMatch = cs.catches / cs.matches;
-  p.fielding.catching = clamp(52 + catchesPerMatch * 65, 45, 95);
-  if (p.role === 'WICKETKEEPER') {
-    const stPerMatch = cs.stumpings / cs.matches;
-    p.fielding.wicketkeeping = clamp(65 + stPerMatch * 120 + catchesPerMatch * 25, 60, 96);
-  }
+    // --- 2. Bowling Ratings ---
+    if (p.bowlingProfile) {
+      refreshBowlingFromStats(p);
+    } else if (isBowlerOption(p) && cs.ballsBowled >= 12) {
+      const overs = cs.ballsBowled / 6;
+      const rawEcon = cs.runsConceded / Math.max(1, overs);
+      const rawSR = cs.ballsBowled / Math.max(1, cs.wickets);
+      const rawBowlAvg = cs.runsConceded / Math.max(1, cs.wickets);
+      const haulBonus = Math.min(6, ((cs.fourWickets ?? 0) * 1.5 + (cs.fiveWickets ?? 0) * 3) / Math.max(1, overs / 60));
 
-  const expBonus = Math.min(14, (cs.matches / 200) * 14);
-  const batSkill = (p.batting.vsPace + p.batting.timing) / 2;
-  const bowlSkill = isBowlerOption(p) ? (p.bowling.accuracy + p.bowling.deathSkill) / 2 : 25;
-  const primarySkill = Math.max(batSkill, bowlSkill);
+      const priorEcon = isPureBowler ? 8.6 : 9.1;
+      const priorSR = isPureBowler ? 23.0 : 25.5;
+      const priorBowlAvg = isPureBowler ? 33.0 : 38.0;
+      const bowlWeight = Math.min(1, overs / 45);
 
-  p.mental.composure = clamp(primarySkill * 0.78 + expBonus + 6, 42, 95);
-  p.mental.consistency = clamp(primarySkill * 0.76 + expBonus + 5, 40, 95);
-  p.mental.bigMatch = clamp(primarySkill * 0.75 + expBonus + 6, 40, 95);
-  }
+      const effEcon = priorEcon * (1 - bowlWeight) + rawEcon * bowlWeight;
+      const effSR = priorSR * (1 - bowlWeight) + rawSR * bowlWeight;
+      const effBowlAvg = priorBowlAvg * (1 - bowlWeight) + rawBowlAvg * bowlWeight;
 
-  // Re-apply permanent training / match-grooming / off-season coaching deltas
-  if (p.trainingDeltas) {
-    for (const [key, delta] of Object.entries(p.trainingDeltas)) {
-      if (!delta) continue;
-      const [group, field] = key.split('.');
-      if (group === 'batting' && field in p.batting) {
-        (p.batting as unknown as Record<string, number>)[field] = clamp((p.batting as unknown as Record<string, number>)[field] + delta, 20, 99);
-      } else if (group === 'bowling' && field in p.bowling) {
-        (p.bowling as unknown as Record<string, number>)[field] = clamp((p.bowling as unknown as Record<string, number>)[field] + delta, 20, 99);
-      } else if (group === 'fielding' && field in p.fielding) {
-        (p.fielding as unknown as Record<string, number>)[field] = clamp((p.fielding as unknown as Record<string, number>)[field] + delta, 20, 99);
-      } else if (group === 'mental' && field in p.mental) {
-        (p.mental as unknown as Record<string, number>)[field] = clamp((p.mental as unknown as Record<string, number>)[field] + delta, 20, 99);
-      } else if (group === 'physical' && field in p.physical) {
-        (p.physical as unknown as Record<string, number>)[field] = clamp((p.physical as unknown as Record<string, number>)[field] + delta, 20, 99);
+      // Lower economy (6.5..9.5) -> higher accuracy (85..42)
+      const econScore = 85 - (effEcon - 6.5) * 14.0;
+      // Lower SR (14..28) -> higher wicket-taking (92..58)
+      const srScore = 92 - (effSR - 14.0) * 2.4;
+      // Lower BowlAvg (16..40) -> higher overall bowling (90..54)
+      const avgScore = 90 - (effBowlAvg - 16.0) * 1.5;
+
+      const coreBowl = econScore * 0.36 + srScore * 0.34 + avgScore * 0.30 + haulBonus;
+
+      setBaseRating(p, 'bowling.accuracy', clamp(econScore * 0.72 + avgScore * 0.28, 35, 88));
+      setBaseRating(p, 'bowling.variations', clamp(coreBowl * 0.96 + haulBonus * 0.5, 35, 88));
+      setBaseRating(p, 'bowling.deathSkill', clamp(econScore * 0.55 + srScore * 0.45, 35, 88));
+
+      if (isSpinStyle(p.bowlingStyle)) {
+        setBaseRating(p, 'bowling.spin', clamp(srScore * 0.52 + avgScore * 0.48 + haulBonus * 0.4, 38, 88));
+      } else {
+        setBaseRating(p, 'bowling.speed', clamp(srScore * 0.50 + avgScore * 0.50 + haulBonus * 0.3, 40, 88));
+        setBaseRating(p, 'bowling.swing', clamp(coreBowl * 0.95, 35, 88));
+        setBaseRating(p, 'bowling.seam', clamp(coreBowl * 0.95, 35, 88));
       }
     }
+
+    // --- 3. Fielding & Mental Ratings from Career Stats ---
+    const catchesPerMatch = cs.catches / cs.matches;
+    setBaseRating(p, 'fielding.catching', clamp(52 + catchesPerMatch * 65, 45, 90));
+    if (p.role === 'WICKETKEEPER') {
+      const stPerMatch = cs.stumpings / cs.matches;
+      setBaseRating(p, 'fielding.wicketkeeping', clamp(65 + stPerMatch * 120 + catchesPerMatch * 25, 60, 91));
+    }
+
+    const expBonus = Math.min(12, (cs.matches / 200) * 12);
+    const batSkill = ((base['batting.vsPace'] ?? p.batting.vsPace) + (base['batting.timing'] ?? p.batting.timing)) / 2;
+    const bowlSkill = isBowlerOption(p)
+      ? ((base['bowling.accuracy'] ?? p.bowling.accuracy) + (base['bowling.deathSkill'] ?? p.bowling.deathSkill)) / 2
+      : 25;
+    const primarySkill = Math.max(batSkill, bowlSkill);
+
+    setBaseRating(p, 'mental.composure', clamp(primarySkill * 0.78 + expBonus + 6, 42, 90));
+    setBaseRating(p, 'mental.consistency', clamp(primarySkill * 0.76 + expBonus + 5, 40, 90));
+    setBaseRating(p, 'mental.bigMatch', clamp(primarySkill * 0.75 + expBonus + 6, 40, 90));
   }
+
+  if (p.bowlingProfile) {
+    refreshBowlingFromStats(p);
+  }
+
+  recomputeRatings(p);
 }

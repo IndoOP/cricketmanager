@@ -12,6 +12,7 @@ import {
 } from '../../data/dbLoader';
 import { formatRole, getPlayerOverall, isBowlerRole } from '../../engine/playerUtils';
 import { syncPlayerRatingsFromCareerStats } from '../../engine/statsRatingEngine';
+import { recomputeRatings, setBaseRating } from '../../engine/ratingLayers';
 
 interface PlayerDatabaseEditorModalProps {
   activePlayers?: Record<string, Player>;
@@ -478,32 +479,32 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
                 <div className="grid gap-4 sm:grid-cols-3">
                   <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3.5">
                     <div className="text-[11px] font-bold uppercase text-emerald-400">Batting</div>
-                    {numInput('vs Pace', selected.batting.vsPace, (n) => updateField((p) => (p.batting.vsPace = n)))}
-                    {numInput('vs Spin', selected.batting.vsSpin, (n) => updateField((p) => (p.batting.vsSpin = n)))}
-                    {numInput('Power', selected.batting.power, (n) => updateField((p) => (p.batting.power = n)))}
-                    {numInput('Timing', selected.batting.timing, (n) => updateField((p) => (p.batting.timing = n)))}
-                    {numInput('Running', selected.batting.running, (n) => updateField((p) => (p.batting.running = n)))}
-                    {numInput('Temperament', selected.batting.temperament, (n) => updateField((p) => (p.batting.temperament = n)))}
+                    {numInput('vs Pace', selected.batting.vsPace, (n) => updateField((p) => { setBaseRating(p, 'batting.vsPace', n - (p.mods?.['batting.vsPace'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('vs Spin', selected.batting.vsSpin, (n) => updateField((p) => { setBaseRating(p, 'batting.vsSpin', n - (p.mods?.['batting.vsSpin'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Power', selected.batting.power, (n) => updateField((p) => { setBaseRating(p, 'batting.power', n - (p.mods?.['batting.power'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Timing', selected.batting.timing, (n) => updateField((p) => { setBaseRating(p, 'batting.timing', n - (p.mods?.['batting.timing'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Running', selected.batting.running, (n) => updateField((p) => { setBaseRating(p, 'batting.running', n - (p.mods?.['batting.running'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Temperament', selected.batting.temperament, (n) => updateField((p) => { setBaseRating(p, 'batting.temperament', n - (p.mods?.['batting.temperament'] ?? 0)); recomputeRatings(p); }))}
                   </div>
 
                   <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3.5">
                     <div className="text-[11px] font-bold uppercase text-sky-400">Bowling</div>
-                    {numInput('Speed', selected.bowling.speed, (n) => updateField((p) => (p.bowling.speed = n)))}
-                    {numInput('Swing', selected.bowling.swing, (n) => updateField((p) => (p.bowling.swing = n)))}
-                    {numInput('Seam', selected.bowling.seam, (n) => updateField((p) => (p.bowling.seam = n)))}
-                    {numInput('Spin', selected.bowling.spin, (n) => updateField((p) => (p.bowling.spin = n)))}
-                    {numInput('Accuracy', selected.bowling.accuracy, (n) => updateField((p) => (p.bowling.accuracy = n)))}
-                    {numInput('Variations', selected.bowling.variations, (n) => updateField((p) => (p.bowling.variations = n)))}
-                    {numInput('Death Skill', selected.bowling.deathSkill, (n) => updateField((p) => (p.bowling.deathSkill = n)))}
+                    {numInput('Speed', selected.bowling.speed, (n) => updateField((p) => { setBaseRating(p, 'bowling.speed', n - (p.mods?.['bowling.speed'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Swing', selected.bowling.swing, (n) => updateField((p) => { setBaseRating(p, 'bowling.swing', n - (p.mods?.['bowling.swing'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Seam', selected.bowling.seam, (n) => updateField((p) => { setBaseRating(p, 'bowling.seam', n - (p.mods?.['bowling.seam'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Spin', selected.bowling.spin, (n) => updateField((p) => { setBaseRating(p, 'bowling.spin', n - (p.mods?.['bowling.spin'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Accuracy', selected.bowling.accuracy, (n) => updateField((p) => { setBaseRating(p, 'bowling.accuracy', n - (p.mods?.['bowling.accuracy'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Variations', selected.bowling.variations, (n) => updateField((p) => { setBaseRating(p, 'bowling.variations', n - (p.mods?.['bowling.variations'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Death Skill', selected.bowling.deathSkill, (n) => updateField((p) => { setBaseRating(p, 'bowling.deathSkill', n - (p.mods?.['bowling.deathSkill'] ?? 0)); recomputeRatings(p); }))}
                   </div>
 
                   <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3.5">
                     <div className="text-[11px] font-bold uppercase text-amber-400">Mental & Physical</div>
-                    {numInput('Composure', selected.mental.composure, (n) => updateField((p) => (p.mental.composure = n)))}
-                    {numInput('Big Match', selected.mental.bigMatch, (n) => updateField((p) => (p.mental.bigMatch = n)))}
-                    {numInput('Leadership', selected.mental.leadership, (n) => updateField((p) => (p.mental.leadership = n)))}
-                    {numInput('Consistency', selected.mental.consistency, (n) => updateField((p) => (p.mental.consistency = n)))}
-                    {numInput('Catching', selected.fielding.catching, (n) => updateField((p) => (p.fielding.catching = n)))}
+                    {numInput('Composure', selected.mental.composure, (n) => updateField((p) => { setBaseRating(p, 'mental.composure', n - (p.mods?.['mental.composure'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Big Match', selected.mental.bigMatch, (n) => updateField((p) => { setBaseRating(p, 'mental.bigMatch', n - (p.mods?.['mental.bigMatch'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Leadership', selected.mental.leadership, (n) => updateField((p) => { setBaseRating(p, 'mental.leadership', n - (p.mods?.['mental.leadership'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Consistency', selected.mental.consistency, (n) => updateField((p) => { setBaseRating(p, 'mental.consistency', n - (p.mods?.['mental.consistency'] ?? 0)); recomputeRatings(p); }))}
+                    {numInput('Catching', selected.fielding.catching, (n) => updateField((p) => { setBaseRating(p, 'fielding.catching', n - (p.mods?.['fielding.catching'] ?? 0)); recomputeRatings(p); }))}
                     {numInput('Fitness', selected.physical.fitness, (n) => updateField((p) => (p.physical.fitness = n)), 20, 100)}
                   </div>
                 </div>

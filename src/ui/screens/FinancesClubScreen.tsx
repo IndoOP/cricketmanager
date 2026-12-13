@@ -124,18 +124,65 @@ export const FinancesClubScreen: React.FC<{ initialSubTab?: 'FINANCES' | 'CLUB' 
               {game.history.length > 0 && (
                 <div className="mt-4 border-t border-slate-800 pt-3">
                   <div className="mb-2 text-xs font-bold text-slate-400">Past Seasons</div>
-                  <div className="space-y-1.5 text-xs">
+                  <div className="space-y-2 text-xs">
                     {game.history.map((h) => (
-                      <div key={h.seasonNumber} className="flex justify-between rounded bg-slate-950/60 px-2.5 py-1.5">
-                        <span>Season {h.seasonNumber}</span>
-                        <span className="font-bold text-amber-300">
-                          {game.teams[h.championTeamId]?.shortName} Champions (You: #{h.userFinishPosition})
-                        </span>
+                      <div key={h.seasonNumber} className="rounded bg-slate-950/60 px-2.5 py-2">
+                        <div className="flex justify-between">
+                          <span>Season {h.seasonNumber}</span>
+                          <span className="font-bold text-amber-300">
+                            {game.teams[h.championTeamId]?.shortName} Champions (You: #{h.userFinishPosition})
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-400">
+                          {h.emergingPlayerId && (
+                            <span>Emerging: <b className="text-slate-200">{game.players[h.emergingPlayerId]?.name}</b></span>
+                          )}
+                          {h.bestEconomyPlayerId && (
+                            <span>Best Econ: <b className="text-slate-200">{game.players[h.bestEconomyPlayerId]?.name}</b> ({h.bestEconomy})</span>
+                          )}
+                          {h.bestStrikeRatePlayerId && (
+                            <span>Best SR: <b className="text-slate-200">{game.players[h.bestStrikeRatePlayerId]?.name}</b> ({h.bestStrikeRate})</span>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
+
+              {/* Achievements & Hall of Fame */}
+              <div className="mt-4 border-t border-slate-800 pt-3 space-y-3">
+                <div>
+                  <div className="mb-1.5 text-xs font-bold text-slate-400">Achievements ({game.achievements.length})</div>
+                  {game.achievements.length === 0 ? (
+                    <div className="text-xs text-slate-500">No achievements unlocked yet.</div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {game.achievements.map((id) => (
+                        <span key={id} className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                          {id.replace(/_/g, ' ')}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <div className="mb-1.5 text-xs font-bold text-slate-400">
+                    Hall of Fame ({game.hallOfFameIds?.length ?? 0})
+                  </div>
+                  {!game.hallOfFameIds || game.hallOfFameIds.length === 0 ? (
+                    <div className="text-xs text-slate-500">No retirees inducted yet.</div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {game.hallOfFameIds.map((pid) => (
+                        <span key={pid} className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-300">
+                          {game.players[pid]?.name ?? pid}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-slate-900 p-5 space-y-4">

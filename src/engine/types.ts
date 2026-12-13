@@ -1,5 +1,6 @@
 // Core Domain Types for IPL Manager: Cricket Management Sim
 // Pure TypeScript — zero UI or framework imports.
+import type { LiveMatchState } from './matchEngine';
 
 export type BattingHand = 'RHB' | 'LHB';
 
@@ -306,9 +307,39 @@ export interface Player {
   statBowlingMatchup?: StatBowlingMatchup;
   /** Grooming state for uncapped/prospect players (tracked across seasons). */
   grooming?: GroomingState;
+  /** Stats-derived or generator-derived base ratings (never includes training/ageing mods). */
+  baseRatings?: Record<string, number>;
+  /** Signed modifiers from training, growth, and ageing. */
+  mods?: Record<string, number>;
+  /** @deprecated Legacy field migrated to `mods` on load. */
   trainingDeltas?: Record<string, number>;
+  xp?: number;
+  xpCarry?: number;
+  seasonOvrGained?: number;
+  unhappyDays?: number;
+  lastConversationDay?: number;
+  availableForTrade?: boolean;
+  rolePromise?: {
+    role: 'STARTER' | 'ROTATION';
+    deadlineDay: number;
+    minMatches: number;
+    startMatches: number;
+  } | null;
+  seasonHistory?: {
+    seasonNumber: number;
+    teamId: string | null;
+    matches: number;
+    runs: number;
+    balls: number;
+    wickets: number;
+    economy: number;
+    strikeRate: number;
+    mvpPoints: number;
+  }[];
+  hallOfFame?: boolean;
   isRetired?: boolean;
   regensFrom?: string;
+  previousTeamId?: string | null;
 }
 
 export type PitchType = 'FLAT' | 'GREEN' | 'TURNING' | 'SLOW' | 'BALANCED';
@@ -345,6 +376,7 @@ export interface Staff {
   rating: number;         // 1-99
   salaryCr: number;
   specialty: string;
+  lastUpgradedSeason?: number;
 }
 
 export interface Scout {
@@ -355,6 +387,7 @@ export interface Scout {
   judgingPotential: number; // 1-99
   salaryCr: number;
   assignedPool: string | null; // e.g. 'RANJI', 'SMAT', 'U19', 'OVERSEAS_T20'
+  targetPlayerIds?: string[]; // up to 2 active targeted scouting assignments
 }
 
 export interface ScoutReport {
@@ -421,6 +454,7 @@ export interface Facilities {
 export interface TeamFinances {
   purseRemainingCr: number;     // Auction / Salary Cap purse (max 120 Cr)
   salaryCapCr: number;          // 120 Cr
+  purseAdjustmentCr?: number;   // Trade cash adjustments applied on top of cap - wages
   clubBalanceCr: number;        // Operating cash reserve
   sponsorRevenueCr: number;
   ticketRevenueCr: number;
@@ -438,6 +472,8 @@ export interface BoardExpectation {
   fanMood: number;        // 0-100
   brandValueCr: number;
   warningsIssued: number;
+  ultimatum?: { matchesLeft: number; winsNeeded: number; winsSoFar: number } | null;
+  missedTargetsStreak?: number;
 }
 
 export interface Team {
@@ -822,6 +858,8 @@ export interface AuctionState {
   timerSeconds: number;
   soldLog: { playerId: string; teamId: string; priceCr: number; viaRtm?: boolean }[];
   awaitingRtmTeamId: string | null;
+  rtmStage?: 'AWAITING_INVOKE' | 'AWAITING_RAISE' | 'AWAITING_MATCH' | null;
+  rtmOriginalPriceCr?: number;
   teamTargets?: Record<string, string[]>;
   // ---- market model (v2) ----
   /** Rating distribution of the pool at the start of the auction (prices are set by standing in the pool). */
@@ -868,6 +906,10 @@ export interface InboxMessage {
   actionRequired?: boolean;
   pressOptions?: PressOption[];
   selectedPressOptionId?: string;
+  conversationPlayerId?: string;
+  conversationOptions?: { id: 'PROMISE_ROLE' | 'EXPLAIN_HONESTLY' | 'LIST_FOR_TRADE'; label: string }[];
+  selectedConversationOptionId?: string;
+  jobOfferTeamIds?: string[];
 }
 
 // Calendar & Season
@@ -891,6 +933,11 @@ export interface SeasonHistoryEntry {
   purpleCapWickets: number;
   mvpPlayerId: string;
   userFinishPosition: number;
+  emergingPlayerId?: string;
+  bestEconomyPlayerId?: string;
+  bestEconomy?: number;
+  bestStrikeRatePlayerId?: string;
+  bestStrikeRate?: number;
 }
 
 export interface GameRecords {
@@ -939,4 +986,10 @@ export interface GameState {
   tradeWindowOpen: boolean;
   /** Season number for which AI trade offers have already been generated (prevents re-spamming). */
   aiTradeOffersSeason: number;
+  /** In-progress live match persisted across reloads. */
+  liveMatch?: LiveMatchState | null;
+  managerReputation?: number;
+  jobOffers?: { teamId: string; target: BoardExpectation['target'] }[];
+  sacked?: boolean;
+  hallOfFameIds?: string[];
 }

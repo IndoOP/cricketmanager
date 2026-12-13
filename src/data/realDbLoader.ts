@@ -5,6 +5,7 @@ import { generatePlayer, generateTeamScouts, generateTeamStaff } from './playerG
 import { SeededRNG } from '../engine/rng';
 import { BowlingStyle, Player, PlayerRole, Team, Venue } from '../engine/types';
 import { autoPickPlayingXI, loadDefaultVenues } from './dbLoader';
+import { recomputePurse } from '../engine/playerUtils';
 
 type Tier = 'MARQUEE' | 'STARTER' | 'SQUAD' | 'DOMESTIC' | 'YOUTH';
 
@@ -128,7 +129,8 @@ export function createRealDatabase(
       team.squadIds.push(pid);
     }
     team.finances.playerWagesCr = Number(wages.toFixed(2));
-    team.finances.purseRemainingCr = sq.purseRemainingCr; // real remaining auction purse
+    team.finances.purseAdjustmentCr = Number((sq.purseRemainingCr - (team.finances.salaryCapCr - team.finances.playerWagesCr)).toFixed(2));
+    recomputePurse(team);
 
     const sel = autoPickPlayingXI(team, players);
     team.playingXIIds = sel.playingXIIds;

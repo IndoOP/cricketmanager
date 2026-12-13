@@ -2,6 +2,9 @@ import React from 'react';
 import { X, Shield, Plane, Activity, Award } from 'lucide-react';
 import { Player } from '../../engine/types';
 import { formatRole, getBattingRating, getBowlingRating, getFieldingRating, getPlayerOverall } from '../../engine/playerUtils';
+import { getKnownRatings } from '../../engine/scoutingEngine';
+import { useGameStore } from '../../state/gameStore';
+import { PlayerAvatar, ProgressBar, ScorebugTag } from './kit';
 interface PlayerModalProps {
   player: Player;
   teamName?: string;
@@ -16,9 +19,12 @@ function attrColor(val: number): string {
 }
 
 export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onClose }) => {
-  const ovr = getPlayerOverall(player);
-  const bat = getBattingRating(player);
-  const bowl = getBowlingRating(player);
+  const game = useGameStore((s) => s.game);
+  const known = game ? getKnownRatings(game, player.id) : null;
+  const ovr = known ? known.ovrMid : getPlayerOverall(player);
+  const displayOvr = known ? known.displayOvr : String(ovr);
+  const bat = known && !known.exact ? known.batMin : getBattingRating(player);
+  const bowl = known && !known.exact ? known.bowlMin : getBowlingRating(player);
   const fld = getFieldingRating(player);
 
   return (
@@ -28,32 +34,109 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between border-b border-slate-800 bg-slate-950/60 p-5">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-xl font-bold tracking-tight text-white">{player.name}</h2>
-              {player.isOverseas && (
-                <span className="inline-flex items-center gap-1 rounded bg-indigo-500/20 px-2 py-0.5 text-xs font-medium text-indigo-300">
-                  <Plane className="h-3 w-3" /> {player.nationality}
-                </span>
-              )}
-              {player.isUncapped && (
-                <span className="rounded bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-300">Uncapped</span>
-              )}
+        <div className="flex items-start justify-between border-b border-slate-800 bg-[#070B14]/90 p-5">
+          <div className="flex items-center gap-3.5">
+            <PlayerAvatar name={player.name} size="lg" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-2xl font-extrabold uppercase tracking-wide text-white">
+                  {player.name}
+                </h2>
+                {player.isOverseas && <ScorebugTag tone="sky">{player.nationality}</ScorebugTag>}
+                {player.isUncapped && <ScorebugTag tone="amber">Uncapped</ScorebugTag>}
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                {formatRole(player.role)} • Age {player.age} • {player.battingHand} •{' '}
+                {player.bowlingStyle === 'NONE' ? 'Does not bowl' : player.bowlingStyle} • {teamName ?? 'Free Agent'}
+              </p>
             </div>
-            <p className="mt-1 text-sm text-slate-400">
-              {formatRole(player.role)} • Age {player.age} • {player.battingHand} •{' '}
-              {player.bowlingStyle === 'NONE' ? 'Does not bowl' : player.bowlingStyle} • {teamName ?? 'Free Agent'}
-            </p>
           </div>
           <div className="flex items-center gap-3">
-            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-center">
-              <div className="text-[10px] uppercase tracking-wider text-emerald-300">OVR</div>
-              <div className="text-xl font-black text-emerald-400">{ovr}</div>
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-1.5 text-center">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-rose-300">
+                OVR{known && !known.exact ? ` (${known.knowledge}%)` : ''}
+              </div>
+              <div className="font-display text-2xl font-extrabold text-white tabular-nums">{displayOvr}</div>
             </div>
             <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white">
               <X className="h-5 w-5" />
             </button>
+          </div>
+        </div>
+
+        {/* Attribute Radar & Condition Trends */}
+        <div className="grid gap-4 border-b border-slate-800 bg-[#0D1424]/70 p-4 sm:grid-cols-2">
+          <div className="flex items-center justify-center">
+            {(() => {
+              const axes = [
+                { label: 'PACE', val: player.batting.vsPace },
+                { label: 'SPIN', val: player.batting.vsSpin },
+                { label: 'PWR', val: player.batting.power },
+                { label: 'TIME', val: player.batting.timing },
+                { label: 'BOWL', val: bowl },
+                { label: 'COMP', val: player.mental.composure },
+              ];
+              const pts = axes
+                .map((a, i) => {
+                  const angle = (-Math.PI / 2) + (i * 2 * Math.PI) / 6;
+                  const r = (Math.max(15, Math.min(99, a.val)) / 100) * 62;
+                  return `${80 + Math.cos(angle) * r},${80 + Math.sin(angle) * r}`;
+                })
+                .join(' ');
+              return (
+                <svg viewBox="0 0 160 160" className="h-40 w-40">
+                  {[25, 50, 75, 100].map((ring) => (
+                    <circle key={ring} cx="80" cy="80" r={(ring / 100) * 62} fill="none" stroke="#1E293B" strokeWidth="1" />
+                  ))}
+                  {axes.map((a, i) => {
+                    const angle = (-Math.PI / 2) + (i * 2 * Math.PI) / 6;
+                    const x2 = 80 + Math.cos(angle) * 62;
+                    const y2 = 80 + Math.sin(angle) * 62;
+                    const lx = 80 + Math.cos(angle) * 72;
+                    const ly = 80 + Math.sin(angle) * 72;
+                    return (
+                      <g key={a.label}>
+                        <line x1="80" y1="80" x2={x2} y2={y2} stroke="#334155" strokeWidth="1" />
+                        <text x={lx} y={ly + 3} textAnchor="middle" fill="#94A3B8" fontSize="8" fontWeight="bold">
+                          {a.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  <polygon points={pts} fill="rgba(225, 29, 72, 0.28)" stroke="#E11D48" strokeWidth="2" />
+                </svg>
+              );
+            })()}
+          </div>
+          <div className="flex flex-col justify-center space-y-2.5 text-xs">
+            <div>
+              <div className="mb-1 flex justify-between text-slate-300">
+                <span>Form</span>
+                <span className="font-bold text-rose-400 tabular-nums">{player.form}/100</span>
+              </div>
+              <ProgressBar value={player.form} tone="crimson" />
+            </div>
+            <div>
+              <div className="mb-1 flex justify-between text-slate-300">
+                <span>Match Fitness</span>
+                <span className="font-bold text-emerald-400 tabular-nums">{player.physical.fitness}/100</span>
+              </div>
+              <ProgressBar value={player.physical.fitness} tone="emerald" />
+            </div>
+            <div>
+              <div className="mb-1 flex justify-between text-slate-300">
+                <span>Fatigue Load</span>
+                <span className="font-bold text-amber-400 tabular-nums">{player.fatigue}/100</span>
+              </div>
+              <ProgressBar value={player.fatigue} tone="amber" />
+            </div>
+            <div>
+              <div className="mb-1 flex justify-between text-slate-300">
+                <span>Morale & Happiness</span>
+                <span className="font-bold text-sky-400 tabular-nums">{player.morale} / {player.happiness}</span>
+              </div>
+              <ProgressBar value={player.morale} tone="sky" />
+            </div>
           </div>
         </div>
 
@@ -268,6 +351,43 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
                   <div className="text-xs text-emerald-400 font-semibold">Ceiling reached — potential fully realized.</div>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Season-by-Season Table */}
+        {player.seasonHistory && player.seasonHistory.length > 0 && (
+          <div className="border-t border-slate-800 p-5">
+            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">
+              Season-by-Season History
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
+                    <th className="py-1.5 pr-2">Season</th>
+                    <th className="px-2 py-1.5">Mat</th>
+                    <th className="px-2 py-1.5">Runs</th>
+                    <th className="px-2 py-1.5">SR</th>
+                    <th className="px-2 py-1.5">Wkts</th>
+                    <th className="px-2 py-1.5">Econ</th>
+                    <th className="px-2 py-1.5 text-right">MVP</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 tabular-nums">
+                  {player.seasonHistory.map((sh) => (
+                    <tr key={sh.seasonNumber}>
+                      <td className="py-1.5 pr-2 font-bold text-white">S{sh.seasonNumber}</td>
+                      <td className="px-2 py-1.5 text-slate-300">{sh.matches}</td>
+                      <td className="px-2 py-1.5 text-sky-300 font-semibold">{sh.runs}</td>
+                      <td className="px-2 py-1.5 text-slate-300">{sh.strikeRate.toFixed(1)}</td>
+                      <td className="px-2 py-1.5 text-amber-300 font-semibold">{sh.wickets}</td>
+                      <td className="px-2 py-1.5 text-slate-300">{sh.economy > 0 ? sh.economy.toFixed(2) : '—'}</td>
+                      <td className="px-2 py-1.5 text-right text-emerald-400 font-bold">{sh.mvpPoints}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}

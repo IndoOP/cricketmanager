@@ -28,9 +28,10 @@ import {
 } from './types';
 import { SeededRNG } from './rng';
 import { formatOvers, getBattingRating, getBowlingRating, isBowlerOption, isSpinStyle, validateXI } from './playerUtils';
-import { autoPickPlayingXI } from '../data/dbLoader';
+import { autoPickPlayingXI, prepareTeamForMatch } from '../data/dbLoader';
+export { prepareTeamForMatch };
 import { decideTossAI, generateConditions, liveConditions } from './conditions';
-import { BallEnv, BowlNorm, STAT_MODEL, buildCommentary, computeBowlNorm, phaseOf, simulateDelivery } from './ballModel';
+import { BallEnv, BowlNorm, BowlerPlan, STAT_MODEL, buildCommentary, computeBowlNorm, phaseOf, simulateDelivery } from './ballModel';
 import {
   BowlerCounter,
   aiNextBatter,
@@ -128,6 +129,9 @@ export interface LiveInningsState {
   subbedOutIds: string[];
   /** Bowler currently on consecutive wickets (hat-trick tracking). */
   hatTrick: { bowlerId: string; count: number } | null;
+  bowlerPlan?: BowlerPlan;
+  timeoutsLeft?: number;
+  timeoutOversLeft?: number;
 }
 
 export interface LiveMatchState {
@@ -151,6 +155,7 @@ export interface LiveMatchState {
   userImpactSub?: { subId: string; replacedId: string };
   liveBattingApproach: MatchApproach | null;
   liveFieldPreset: string | null;
+  batterIntents?: Record<string, MatchApproach>;
   rngState: number;
   finishedResult: MatchResult | null;
   // ---- v2 ----
@@ -425,6 +430,8 @@ function applyImpactSwap(
 
 export function initLiveMatch(input: MatchInput): LiveMatchState {
   const { matchId, seasonNumber, stage, homeTeam, awayTeam, venue, players, rng } = input;
+  prepareTeamForMatch(homeTeam, players);
+  prepareTeamForMatch(awayTeam, players);
 
   let setup = input.setup;
   if (setup) rng.setState(setup.rngState);
@@ -847,6 +854,8 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
 
   const approach: MatchApproach = so
     ? 'AGGRESSIVE'
+    : live.batterIntents?.[striker.id]
+    ? live.batterIntents[striker.id]
     : inn.battingTeamId === ctx.userTeamId && live.liveBattingApproach
     ? live.liveBattingApproach
     : ph.isPowerplay
@@ -884,6 +893,12 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
     nonStriker,
     bowler,
     keeper,
+    strikerComposureShift:
+      ctx.teams[inn.battingTeamId]?.dressingRoomCohesion > 75
+        ? 3
+        : ctx.teams[inn.battingTeamId]?.dressingRoomCohesion < 45
+        ? -3
+        : 0,
     fielders: bowlXI,
     venue: ctx.venue,
     cond,
@@ -896,6 +911,7 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
     bowlNorm: live.bowlNorm,
     batReviewsLeft: inn.drsReviewsLeft,
     fieldReviewsLeft: inn.fieldReviewsLeft,
+    bowlerPlan: inn.bowlerPlan ?? 'NORMAL',
   };
 
   const res = simulateDelivery(env, rng);
@@ -1046,6 +1062,8 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
     inn.overWickets = 0;
     inn.currentOverBalls = [];
     inn.lastBowlerId = inn.currentBowlerId;
+    inn.bowlerPlan = 'NORMAL';
+    if ((inn.timeoutOversLeft ?? 0) > 0) inn.timeoutOversLeft = inn.timeoutOversLeft! - 1;
     [inn.strikerId, inn.nonStrikerId] = [inn.nonStrikerId, inn.strikerId];
 
     // AI impact batter when a side batting first is in trouble.
@@ -1349,3 +1367,46 @@ export function simulateMatch(input: MatchInput): MatchResult {
 }
 
 export { isSpinStyle };
+export type { BowlerPlan };
+
+/**
+ * Call one of up to 2 strategic timeouts per innings:
+ * resets partnership dot-ball pressure for 2 overs and provides Analyst advice.
+ */
+export function callStrategicTimeout(
+  live: LiveMatchState,
+  userTeamId: string,
+  teams: Record<string, Team>,
+  players: Record<string, Player>
+): { ok: boolean; advice: string } {
+  const inn = live.currentInnings === 1 ? live.innings1 : live.innings2;
+  if (!inn || inn.completed) return { ok: false, advice: 'Innings already completed.' };
+  const left = inn.timeoutsLeft ?? 2;
+  if (left <= 0) return { ok: false, advice: 'No strategic timeouts remaining this innings.' };
+
+  inn.timeoutsLeft = left - 1;
+  inn.timeoutOversLeft = 2;
+  inn.dotStreak = 0;
+
+  const team = teams[userTeamId];
+  const analyst = team?.staff.find((s) => s.role === 'ANALYST');
+  const analystRating = analyst?.rating ?? 70;
+  const striker = players[inn.strikerId];
+  const bowler = players[inn.currentBowlerId];
+
+  let advice = 'Hold composure and execute your phase plan for the next 2 overs.';
+  if (analystRating >= 75 && striker && bowler) {
+    if (inn.battingTeamId === userTeamId) {
+      const weak = striker.batting.vsSpin < striker.batting.vsPace - 5 ? 'spin' : 'pace';
+      advice = `Analyst (${analystRating}): ${striker.name} prefers ${weak === 'spin' ? 'pace' : 'spin'} — rotate strike early and target the boundary ball.`;
+    } else {
+      const weak = striker.batting.vsSpin < striker.batting.vsPace - 4 ? 'spinners' : 'pace';
+      const planHint = striker.batting.temperament < 68 ? 'YORKERS' : 'WIDE_LINE';
+      advice = `Analyst (${analystRating}): ${striker.name} is vulnerable to ${weak}; try ${planHint} plan against them.`;
+    }
+  } else if (striker && bowler) {
+    advice = `Analyst (${analystRating}): Reset tempo against ${bowler.name} and watch the pitch pace.`;
+  }
+
+  return { ok: true, advice };
+}

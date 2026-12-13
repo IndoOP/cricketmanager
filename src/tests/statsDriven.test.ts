@@ -7,6 +7,7 @@ import { simulateMatch } from '../engine/matchEngine';
 import { getStatMatchup, refreshBattingFromStats } from '../engine/battingStats';
 import { getStatBowlingMatchup, refreshBowlingFromStats, attachBowlingProfile } from '../engine/bowlingStats';
 import { syncPlayerRatingsFromCareerStats } from '../engine/statsRatingEngine';
+import { addModifier } from '../engine/ratingLayers';
 import { applyGroomingGrowth, offSeasonGrooming } from '../engine/seasonEngine';
 import { isBowlerOption, getBowlingRating, getPlayerOverall } from '../engine/playerUtils';
 
@@ -114,7 +115,7 @@ describe('Stats-driven batting ratings & engine', () => {
   it('learns from games played and preserves training offsets', () => {
     const p = Object.values(db.players).find((x) => x.battingProfile && x.role === 'OPENER')!;
     const before = p.batting.power;
-    p.batting.power += 4; // simulated training gain
+    addModifier(p, 'batting.power', 4); // simulated training gain
     p.battingProfile!.live.pace = { runs: 0, balls: 200, dismissals: 10, fours: 0, sixes: 0, dots: 120 };
     syncPlayerRatingsFromCareerStats(p);
     expect(p.batting.power).toBeLessThan(before + 4); // poor live form drags the derived base down
@@ -189,7 +190,7 @@ describe('Stats-driven batting ratings & engine', () => {
     it('preserves training offsets when refreshing bowling from stats', () => {
       const p = Object.values(db.players).find((x) => x.bowlingProfile && x.role === 'PACE_BOWLER')!;
       const before = p.bowling.deathSkill;
-      p.bowling.deathSkill += 5; // simulated training gain
+      addModifier(p, 'bowling.deathSkill', 5); // simulated training gain
       p.bowlingProfile!.live.deathOvers = { balls: 120, runsConceded: 180, wickets: 2, dots: 50, foursConceded: 6, sixesConceded: 4, wides: 2, noBalls: 0 };
       refreshBowlingFromStats(p);
       expect(p.bowling.deathSkill - p.bowlingProfile!.base.deathSkill).toBe(5);

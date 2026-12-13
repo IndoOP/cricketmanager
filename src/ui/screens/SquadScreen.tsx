@@ -35,6 +35,8 @@ export const SquadScreen: React.FC = () => {
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<'OVR' | 'BAT' | 'BOWL' | 'SALARY' | 'AGE'>('OVR');
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [compareA, setCompareA] = useState<string>('');
+  const [compareB, setCompareB] = useState<string>('');
 
   if (!game) return null;
   const team = game.teams[game.userTeamId];
@@ -403,6 +405,71 @@ export const SquadScreen: React.FC = () => {
             </table>
           </div>
         </div>
+      </div>
+
+      {/* Side-by-Side Player Comparison */}
+      <div className="rounded-2xl border border-slate-800 bg-[#0D1424]/95 p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-display text-base font-extrabold uppercase tracking-wider text-white">
+            Side-by-Side Player Comparison
+          </h3>
+          <div className="flex flex-wrap gap-2">
+            <select
+              value={compareA}
+              onChange={(e) => setCompareA(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+            >
+              <option value="">Select Player A...</option>
+              {team.squadIds.map((id) => (
+                <option key={id} value={id}>
+                  {game.players[id]?.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={compareB}
+              onChange={(e) => setCompareB(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+            >
+              <option value="">Select Player B...</option>
+              {team.squadIds.map((id) => (
+                <option key={id} value={id}>
+                  {game.players[id]?.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        {compareA && compareB && game.players[compareA] && game.players[compareB] ? (
+          (() => {
+            const pA = game.players[compareA];
+            const pB = game.players[compareB];
+            const rows: [string, number, number][] = [
+              ['Overall', getPlayerOverall(pA), getPlayerOverall(pB)],
+              ['Batting', getBattingRating(pA), getBattingRating(pB)],
+              ['Bowling', getBowlingRating(pA), getBowlingRating(pB)],
+              ['Form', pA.form, pB.form],
+              ['Career Runs', pA.careerStats.runs, pB.careerStats.runs],
+              ['Career Wickets', pA.careerStats.wickets, pB.careerStats.wickets],
+            ];
+            return (
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {rows.map(([label, va, vb]) => (
+                  <div
+                    key={label}
+                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs tabular-nums"
+                  >
+                    <span className={`font-bold ${va > vb ? 'text-emerald-400' : 'text-slate-300'}`}>{va}</span>
+                    <span className="text-slate-400">{label}</span>
+                    <span className={`font-bold ${vb > va ? 'text-emerald-400' : 'text-slate-300'}`}>{vb}</span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()
+        ) : (
+          <p className="text-xs text-slate-400">Pick any two players from your squad above to compare ratings and career stats side-by-side.</p>
+        )}
       </div>
     </div>
   );

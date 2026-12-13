@@ -1,0 +1,62 @@
+import { GameState } from '../engine/types';
+import { ALL_RATING_KEYS, getPlayerAttr, recomputeRatings } from '../engine/ratingLayers';
+
+export const CURRENT_STATE_VERSION = 3;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+/**
+ * Migrates any saved GameState to CURRENT_STATE_VERSION.
+ * Safe to call repeatedly (idempotent).
+ */
+export function migrateGameState(raw: GameState): GameState {
+  const state = raw;
+  const ver = state.version ?? 1;
+
+  if (ver < 3) {
+    for (const p of Object.values(state.players ?? {})) {
+      const mods: Record<string, number> = { ...(p.mods ?? {}) };
+      if (!p.mods && p.trainingDeltas) {
+        for (const [key, delta] of Object.entries(p.trainingDeltas)) {
+          if (typeof delta === 'number' && delta !== 0) {
+            mods[key] = Math.min(15, Math.round(delta));
+          }
+        }
+      }
+
+      const baseRatings: Record<string, number> = { ...(p.baseRatings ?? {}) };
+      const potential = p.hidden?.potential ?? 99;
+
+      for (const key of ALL_RATING_KEYS) {
+        if (baseRatings[key] !== undefined) continue;
+        const [group, field] = key.split('.');
+        if (group === 'batting' && p.battingProfile?.base && field in p.battingProfile.base) {
+          baseRatings[key] = (p.battingProfile.base as unknown as Record<string, number>)[field];
+        } else if (group === 'bowling' && p.bowlingProfile?.base && field in p.bowlingProfile.base) {
+          baseRatings[key] = (p.bowlingProfile.base as unknown as Record<string, number>)[field];
+        } else {
+          const current = getPlayerAttr(p, key);
+          const mod = mods[key] ?? 0;
+          baseRatings[key] = clamp(Math.round(current - mod), 1, potential);
+        }
+      }
+
+      p.mods = mods;
+      p.baseRatings = baseRatings;
+      recomputeRatings(p);
+    }
+
+    for (const t of Object.values(state.teams ?? {})) {
+      if (t.finances && t.finances.purseAdjustmentCr === undefined) {
+        const expectedCapMinusWages = t.finances.salaryCapCr - t.finances.playerWagesCr;
+        t.finances.purseAdjustmentCr = Number((t.finances.purseRemainingCr - expectedCapMinusWages).toFixed(2));
+      }
+    }
+
+    state.version = 3;
+  }
+
+  return state;
+}

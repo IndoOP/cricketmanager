@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Sliders, Dumbbell, HeartPulse, ArrowUpCircle, Eye, Sparkles } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
 import { FieldPreset, MatchApproach, TrainingFocus, TrainingIntensity } from '../../engine/types';
-import { formatRole, getPlayerOverall, getTeamStrength } from '../../engine/playerUtils';
+import { formatRole, getPlayerOverall, getTeamStrength, isBowlerOption } from '../../engine/playerUtils';
 
 export const TacticsTrainingScreen: React.FC<{ initialSubTab?: 'TACTICS' | 'TRAINING' }> = ({
   initialSubTab = 'TACTICS',
@@ -199,6 +199,104 @@ export const TacticsTrainingScreen: React.FC<{ initialSubTab?: 'TACTICS' | 'TRAI
             ) : (
               <p className="text-xs text-slate-500">No upcoming opponent scheduled.</p>
             )}
+          </div>
+
+          {/* Bowling Phase Allocation */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 lg:col-span-3">
+            {(() => {
+              const bowlers = (team.bowlFirstXIIds ?? team.playingXIIds)
+                .map((id) => game.players[id])
+                .filter((p): p is NonNullable<typeof p> => Boolean(p && isBowlerOption(p)));
+              const bp = tactics.bowlingPlan;
+              const pp = bp.powerplayBowlerIds;
+              const mid = bp.middleBowlerIds;
+              const death = bp.deathBowlerIds;
+
+              const togglePhase = (phaseKey: 'powerplayBowlerIds' | 'middleBowlerIds' | 'deathBowlerIds', pid: string) => {
+                const cur = bp[phaseKey];
+                const next = cur.includes(pid) ? cur.filter((id) => id !== pid) : [...cur, pid];
+                updateUserTactics({ bowlingPlan: { ...bp, [phaseKey]: next } });
+              };
+
+              const estOvers: Record<string, number> = {};
+              for (const b of bowlers) estOvers[b.id] = 0;
+              const addSplit = (ids: string[], phaseOvers: number) => {
+                const valid = ids.filter((id) => estOvers[id] !== undefined);
+                if (valid.length === 0) return;
+                const each = phaseOvers / valid.length;
+                for (const id of valid) estOvers[id] += each;
+              };
+              addSplit(pp, 6);
+              addSplit(mid, 9);
+              addSplit(death, 5);
+              const totalPlanned = (pp.length > 0 ? 6 : 0) + (mid.length > 0 ? 9 : 0) + (death.length > 0 ? 5 : 0);
+              const overCapViolations = bowlers.filter((b) => estOvers[b.id] > 4.01);
+
+              return (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                      Bowling Phase Allocation (PP 6 • Mid 9 • Death 5)
+                    </h3>
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className={`font-bold ${totalPlanned === 20 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                        Planned: {totalPlanned}/20 ov
+                      </span>
+                      {overCapViolations.length > 0 && (
+                        <span className="font-bold text-rose-400">
+                          4-over cap exceeded: {overCapViolations.map((b) => b.name).join(', ')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
+                          <th className="py-1.5 pr-3">Bowler</th>
+                          <th className="px-2 py-1.5 text-center">Powerplay (1-6)</th>
+                          <th className="px-2 py-1.5 text-center">Middle (7-15)</th>
+                          <th className="px-2 py-1.5 text-center">Death (16-20)</th>
+                          <th className="px-2 py-1.5 text-right">Est. Overs</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {bowlers.map((b) => (
+                          <tr key={b.id}>
+                            <td className="py-1.5 pr-3 font-semibold text-white">
+                              {b.name} <span className="text-[10px] text-slate-400">({b.bowlingStyle})</span>
+                            </td>
+                            {(
+                              [
+                                ['powerplayBowlerIds', pp],
+                                ['middleBowlerIds', mid],
+                                ['deathBowlerIds', death],
+                              ] as const
+                            ).map(([k, arr]) => (
+                              <td key={k} className="px-2 py-1.5 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={arr.includes(b.id)}
+                                  onChange={() => togglePhase(k, b.id)}
+                                  className="h-4 w-4 accent-sky-500"
+                                />
+                              </td>
+                            ))}
+                            <td
+                              className={`px-2 py-1.5 text-right font-bold tabular-nums ${
+                                estOvers[b.id] > 4.01 ? 'text-rose-400' : 'text-slate-200'
+                              }`}
+                            >
+                              {estOvers[b.id].toFixed(1)} ov
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       ) : (

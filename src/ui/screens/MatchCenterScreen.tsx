@@ -23,12 +23,16 @@ import {
   initLiveMatch,
   LiveInningsState,
   prepareMatch,
+  prepareTeamForMatch,
+  callStrategicTimeout,
+  BowlerPlan,
   stepLiveBall,
   venueMatchesPlayed,
 } from '../../engine/matchEngine';
 import { SeededRNG } from '../../engine/rng';
 import { InningsScorecard, MatchApproach } from '../../engine/types';
 import { formatOvers, getBattingRating, getBowlingRating, validateXI } from '../../engine/playerUtils';
+import { MatchVisualsPanel } from '../components/MatchVisualsPanel';
 import { FieldControl, LiveConditionsStrip, MatchReportCard, PitchReportCard, WinProbChart } from '../components/MatchInsights';
 
 export const MatchCenterScreen: React.FC = () => {
@@ -55,6 +59,9 @@ export const MatchCenterScreen: React.FC = () => {
   const [impactNote, setImpactNote] = useState<string | null>(null);
   const [breakPausedFor, setBreakPausedFor] = useState<string | null>(null);
   const [tossChoice, setTossChoice] = useState<'BAT' | 'BOWL' | null>(null);
+  const [keyMomentsOnly, setKeyMomentsOnly] = useState(false);
+  const [timeoutAdvice, setTimeoutAdvice] = useState<string | null>(null);
+  const [keyMomentReason, setKeyMomentReason] = useState<string | null>(null);
 
   const fixture =
     (live && !live.finishedResult ? game?.fixtures.find((f) => f.id === live.matchId) : undefined) ??
@@ -80,15 +87,39 @@ export const MatchCenterScreen: React.FC = () => {
     }
     const timer = setTimeout(() => {
       const venue = game.venues[fixture.venueId];
+      const prevInn = live.currentInnings === 1 ? live.innings1 : live.innings2!;
+      const prevRrr =
+        prevInn.targetRuns && prevInn.scheduledOvers * 6 - prevInn.legalBalls > 0
+          ? ((prevInn.targetRuns - prevInn.totalRuns) / (prevInn.scheduledOvers * 6 - prevInn.legalBalls)) * 6
+          : 0;
       const next = stepLiveBall(structuredClone(live), game.teams, game.players, venue, game.userTeamId);
       setLive(next);
       if (next.finishedResult && !fixture.played) {
         setIsPlaying(false);
         commitMatchResult(fixture.id, next.finishedResult);
+        return;
+      }
+      if (keyMomentsOnly) {
+        const nextInn = next.currentInnings === 1 ? next.innings1 : next.innings2!;
+        const last = next.balls[next.balls.length - 1];
+        const nextRrr =
+          nextInn.targetRuns && nextInn.scheduledOvers * 6 - nextInn.legalBalls > 0
+            ? ((nextInn.targetRuns - nextInn.totalRuns) / (nextInn.scheduledOvers * 6 - nextInn.legalBalls)) * 6
+            : 0;
+        let reason: string | null = null;
+        if (last?.isWicket) reason = 'Wicket fell!';
+        else if (nextInn.legalBalls === 36) reason = 'End of Powerplay (Over 6)';
+        else if (nextInn.legalBalls === 90) reason = 'Death Overs Ahead (Over 15)';
+        else if (nextInn.over >= nextInn.scheduledOvers - 2 && prevInn.over < nextInn.scheduledOvers - 2) reason = 'Last 2 Overs!';
+        else if (prevRrr > 0 && nextRrr - prevRrr >= 2) reason = 'Required rate spiked +2.0!';
+        if (reason) {
+          setIsPlaying(false);
+          setKeyMomentReason(reason);
+        }
       }
     }, speedMs);
     return () => clearTimeout(timer);
-  }, [isPlaying, live, speedMs, game, fixture, commitMatchResult]);
+  }, [isPlaying, live, speedMs, game, fixture, commitMatchResult, keyMomentsOnly]);
 
   useEffect(() => {
     if (!live?.awaitingBatterSelection) return;
@@ -112,8 +143,10 @@ export const MatchCenterScreen: React.FC = () => {
   const prematch = useMemo(() => {
     if (!game || !fixture || fixture.played || live) return null;
     try {
-      const home = game.teams[fixture.homeTeamId];
-      const away = game.teams[fixture.awayTeamId];
+      const home = structuredClone(game.teams[fixture.homeTeamId]);
+      const away = structuredClone(game.teams[fixture.awayTeamId]);
+      prepareTeamForMatch(home, game.players);
+      prepareTeamForMatch(away, game.players);
       const venue = game.venues[fixture.venueId];
       const base = {
         stage: fixture.stage,
@@ -176,12 +209,16 @@ export const MatchCenterScreen: React.FC = () => {
 
   const startLive = (autoPlay: boolean) => {
     const rng = new SeededRNG(game.rngState);
+    const homePrep = structuredClone(home);
+    const awayPrep = structuredClone(away);
+    prepareTeamForMatch(homePrep, game.players);
+    prepareTeamForMatch(awayPrep, game.players);
     const session = initLiveMatch({
       matchId: fixture.id,
       seasonNumber: game.clock.seasonNumber,
       stage: fixture.stage,
-      homeTeam: home,
-      awayTeam: away,
+      homeTeam: homePrep,
+      awayTeam: awayPrep,
       venue,
       players: game.players,
       rng,
@@ -294,8 +331,8 @@ export const MatchCenterScreen: React.FC = () => {
   const xiValidationErrors = isUserMatch
     ? Array.from(
         new Set([
-          ...validateXI(userTeam, game.players, userTeam.batFirstXIIds ?? userTeam.playingXIIds),
-          ...validateXI(userTeam, game.players, userTeam.bowlFirstXIIds ?? userTeam.playingXIIds),
+          ...validateXI(userTeam, game.players, userTeam.batFirstXIIds ?? userTeam.playingXIIds, userTeam.batFirstImpactIds ?? userTeam.impactPlayerIds),
+          ...validateXI(userTeam, game.players, userTeam.bowlFirstXIIds ?? userTeam.playingXIIds, userTeam.bowlFirstImpactIds ?? userTeam.impactPlayerIds),
         ])
       )
     : [];
@@ -661,21 +698,23 @@ export const MatchCenterScreen: React.FC = () => {
                 </div>
               </div>
 
-              {/* Event Flash Pill */}
-              {lastBall && (lastBall.outcome === 'SIX' || lastBall.outcome === 'FOUR' || lastBall.isWicket) && (
-                <div
-                  key={live.balls.length}
-                  className={`animate-boundary-pop rounded-xl px-4 py-1.5 text-sm font-black uppercase tracking-wider shadow-lg ${
-                    lastBall.isWicket
-                      ? 'bg-rose-600 text-white'
-                      : lastBall.outcome === 'SIX'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'bg-sky-500 text-slate-950'
-                  }`}
-                >
-                  {lastBall.isWicket ? 'WICKET!' : lastBall.outcome === 'SIX' ? 'MAXIMUM SIX!' : 'CRACKING FOUR!'}
-                </div>
-              )}
+              {/* Event Flash Pill (fixed min-height so scorebug never jumps on mobile) */}
+              <div className="flex min-h-[34px] items-center">
+                {lastBall && (lastBall.outcome === 'SIX' || lastBall.outcome === 'FOUR' || lastBall.isWicket) && (
+                  <div
+                    key={live.balls.length}
+                    className={`animate-boundary-pop scorebug-tag px-4 py-1.5 font-display text-sm font-extrabold uppercase tracking-wider shadow-lg ${
+                      lastBall.isWicket
+                        ? 'bg-rose-600 text-white'
+                        : lastBall.outcome === 'SIX'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-sky-500 text-slate-950'
+                    }`}
+                  >
+                    {lastBall.isWicket ? 'WICKET!' : lastBall.outcome === 'SIX' ? 'MAXIMUM SIX!' : 'CRACKING FOUR!'}
+                  </div>
+                )}
+              </div>
 
               {/* This Over Pills */}
               <div className="flex items-center gap-1.5">
@@ -757,14 +796,43 @@ export const MatchCenterScreen: React.FC = () => {
               })()}
             </div>
 
+            {/* Matchup & Timeout Info Strip */}
+            {(timeoutAdvice || keyMomentReason || game.players[activeInn.strikerId]) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 bg-slate-950/50 px-5 py-2 text-xs">
+                {(() => {
+                  const st = game.players[activeInn.strikerId];
+                  const bw = game.players[activeInn.currentBowlerId];
+                  if (!st || !bw) return null;
+                  const phKey = activeInn.over < 6 ? 'powerplay' : activeInn.over >= 15 ? 'deathOvers' : 'middleOvers';
+                  const bwPhase = bw.bowlingProfile?.[phKey];
+                  const bwEcon = bwPhase && bwPhase.balls > 0 ? ((bwPhase.runsConceded / bwPhase.balls) * 6).toFixed(1) : '-';
+                  return (
+                    <span className="text-slate-300">
+                      <span className="font-bold text-white">Matchup:</span> {st.name} (Pace {st.batting.vsPace} / Spin {st.batting.vsSpin}) vs {bw.name} ({phKey === 'powerplay' ? 'PP' : phKey === 'deathOvers' ? 'Death' : 'Mid'} Econ {bwEcon})
+                    </span>
+                  );
+                })()}
+                {keyMomentReason && (
+                  <span className="rounded bg-sky-500/20 px-2 py-0.5 font-bold text-sky-300">
+                    Key Moment: {keyMomentReason}
+                  </span>
+                )}
+                {timeoutAdvice && (
+                  <span className="rounded bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-300">
+                    {timeoutAdvice}
+                  </span>
+                )}
+              </div>
+            )}
+
             {/* Manager Live Control Deck */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/70 px-5 py-3">
-              {/* Playback */}
-              <div className="flex flex-wrap items-center gap-2">
+              {/* Playback (stable mobile grid) */}
+              <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
                 <button
                   onClick={() => setIsPlaying(!isPlaying)}
                   disabled={live.awaitingBowlerSelection || live.awaitingBatterSelection}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                  className="inline-flex min-w-[108px] items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-40 sm:py-1.5"
                 >
                   {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
                   {isPlaying ? 'Pause' : 'Auto Play'}
@@ -772,14 +840,14 @@ export const MatchCenterScreen: React.FC = () => {
                 <button
                   onClick={handleStepBall}
                   disabled={live.awaitingBowlerSelection || live.awaitingBatterSelection}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-40"
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-40 sm:py-1.5"
                 >
                   +1 Ball
                 </button>
                 <button
                   onClick={handleStepOver}
                   disabled={live.awaitingBowlerSelection || live.awaitingBatterSelection}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-40"
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-40 sm:py-1.5"
                 >
                   +1 Over
                 </button>
@@ -806,42 +874,99 @@ export const MatchCenterScreen: React.FC = () => {
                 >
                   Sim to End
                 </button>
+                <button
+                  onClick={() => {
+                    setKeyMomentsOnly((v) => !v);
+                    setKeyMomentReason(null);
+                  }}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                    keyMomentsOnly
+                      ? 'border-sky-400 bg-sky-500/20 text-sky-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Key Moments {keyMomentsOnly ? 'ON' : 'OFF'}
+                </button>
               </div>
 
               {/* Tactical Live Overrides */}
               <div className="flex flex-wrap items-center gap-2">
                 {isUserBatting && (
-                  <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 p-1">
-                    <span className="px-1.5 text-[10px] font-bold uppercase text-slate-400">Tempo:</span>
-                    {(
-                      [
-                        ['ANCHOR', Shield],
-                        ['BALANCED', Zap],
-                        ['AGGRESSIVE', Flame],
-                      ] as const
-                    ).map(([app, Icon]) => {
-                      const active = live.liveBattingApproach === app;
-                      return (
-                        <button
-                          key={app}
-                          onClick={() => handleSetApproach(app)}
-                          className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-bold transition ${
-                            active ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          <Icon className="h-3 w-3" /> {app}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <>
+                    <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 p-1">
+                      <span className="px-1.5 text-[10px] font-bold uppercase text-slate-400">Striker:</span>
+                      {(
+                        [
+                          ['ANCHOR', 'Anchor', Shield],
+                          ['BALANCED', 'Normal', Zap],
+                          ['AGGRESSIVE', 'Attack', Flame],
+                        ] as const
+                      ).map(([app, lbl, Icon]) => {
+                        const active = (live.batterIntents?.[activeInn.strikerId] ?? live.liveBattingApproach) === app;
+                        return (
+                          <button
+                            key={app}
+                            onClick={() =>
+                              setLive({
+                                ...live,
+                                batterIntents: { ...(live.batterIntents ?? {}), [activeInn.strikerId]: app },
+                              })
+                            }
+                            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-bold transition ${
+                              active ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            <Icon className="h-3 w-3" /> {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
                 )}
 
                 {isUserBowling && (
-                  <FieldControl
-                    current={activeInn.fieldPreset}
-                    override={live.liveFieldPreset}
-                    onChange={(p) => setLive({ ...live, liveFieldPreset: p })}
-                  />
+                  <>
+                    <FieldControl
+                      current={activeInn.fieldPreset}
+                      override={live.liveFieldPreset}
+                      onChange={(p) => setLive({ ...live, liveFieldPreset: p })}
+                    />
+                    <select
+                      value={activeInn.bowlerPlan ?? 'NORMAL'}
+                      onChange={(e) => {
+                        const plan = e.target.value as BowlerPlan;
+                        const next = structuredClone(live);
+                        const innRef = next.currentInnings === 1 ? next.innings1 : next.innings2!;
+                        innRef.bowlerPlan = plan;
+                        setLive(next);
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-sky-300"
+                    >
+                      <option value="NORMAL">Plan: Standard</option>
+                      <option value="YORKERS">Plan: Yorkers</option>
+                      <option value="SHORT">Plan: Short Ball</option>
+                      <option value="INTO_PADS">Plan: Into Pads</option>
+                      <option value="WIDE_LINE">Plan: Wide Line</option>
+                    </select>
+                  </>
+                )}
+
+                {(isUserBatting || isUserBowling) && (
+                  <button
+                    disabled={(activeInn.timeoutsLeft ?? 2) <= 0}
+                    onClick={() => {
+                      setIsPlaying(false);
+                      const next = structuredClone(live);
+                      const res = callStrategicTimeout(next, game.userTeamId, game.teams, game.players);
+                      if (res.ok) {
+                        setLive(next);
+                        setTimeoutAdvice(res.advice);
+                      }
+                    }}
+                    className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20 disabled:opacity-40"
+                  >
+                    Timeout ({activeInn.timeoutsLeft ?? 2})
+                  </button>
                 )}
 
                 {(isUserBatting || isUserBowling) && !userUsedImpactInMatch && benchSubs.length > 0 && (
@@ -1012,6 +1137,39 @@ export const MatchCenterScreen: React.FC = () => {
             firstTeam={game.teams[live.innings1.battingTeamId]}
             secondTeam={game.teams[live.innings1.bowlingTeamId]}
           />
+        </div>
+      )}
+
+      {/* Broadcast Visuals: Partnership, Wagon Wheel, Pitch Map, Field Diagram & Over Timeline */}
+      {live && activeInn && !live.finishedResult && (
+        <div className="space-y-4">
+          <MatchVisualsPanel
+            balls={live.balls}
+            currentInnings={live.currentInnings}
+            partnershipRuns={activeInn.currentPartnership.runs}
+            partnershipBalls={activeInn.currentPartnership.balls}
+          />
+          {activeInn.overSummaries.length > 0 && (
+            <div className="rounded-2xl border border-slate-800 bg-[#0D1424]/95 p-4">
+              <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+                Over-by-Over Timeline
+              </div>
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {activeInn.overSummaries.map((ov) => (
+                  <div
+                    key={ov.over}
+                    className="shrink-0 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-1.5 text-center text-xs tabular-nums"
+                  >
+                    <div className="text-[11px] font-bold text-slate-500">Ov {ov.over}</div>
+                    <div className="font-display text-sm font-extrabold text-white">
+                      {ov.runs}
+                      {ov.wickets > 0 && <span className="ml-0.5 text-rose-400">/{ov.wickets}W</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

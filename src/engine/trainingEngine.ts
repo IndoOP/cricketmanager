@@ -1,25 +1,126 @@
 import { GameState, MatchResult, Player, PlayerTrainingPlan, Team, TrainingFocus } from './types';
 import { SeededRNG } from './rng';
-import { getPlayerOverall, isBowlerOption, isSpinStyle } from './playerUtils';
+import { getPlayerOverall, isBowlerOption, isSpinStyle, recomputePurse } from './playerUtils';
 import { gameEvents } from './eventBus';
+import { addModifier, getPlayerAttr } from './ratingLayers';
+import { isHallOfFameEligible } from './legacyEngine';
 
-function addTrainingDelta(
-  player: Player,
-  group: 'batting' | 'bowling' | 'fielding' | 'mental' | 'physical',
-  field: string,
-  amount = 1,
-  max = 98
-): void {
-  const container = player[group] as unknown as Record<string, number>;
-  if (!(field in container)) return;
-  const before = container[field];
-  const after = Math.min(max, before + amount);
-  const gained = after - before;
-  if (gained <= 0) return;
-  container[field] = after;
-  if (!player.trainingDeltas) player.trainingDeltas = {};
-  const key = `${group}.${field}`;
-  player.trainingDeltas[key] = Math.min(15, (player.trainingDeltas[key] ?? 0) + gained);
+export const DEVELOPMENT_CONFIG = {
+  seasonCap: 3,
+  xpDivisor: 110,
+  attrTrainingCap: 86,
+  intensityMult: { LIGHT: 0.6, NORMAL: 1.0, HEAVY: 1.3 },
+  matchBaseXp: 2,
+  matchXpPerBallFaced: 0.08,
+  matchXpPerBallBowled: 0.12,
+  matchPlayoffBonusXp: 2,
+  retirementStartAge: 30,
+  retirementSlope: 0.16,
+  forcedRetirementAge: 38,
+  minYouthIntake: 20,
+} as const;
+
+export const FATIGUE_CONFIG = {
+  matchBase: 10,
+  paceBallCost: 0.9,
+  spinBallCost: 0.55,
+  facedBallCost: 0.25,
+  keeperBonus: 5,
+  awayBonus: 5,
+  baseDailyRecovery: 3,
+  fitnessCoachFactor: 0.06,
+  medicalLevelFactor: 0.4,
+  restMultiplier: 2,
+  baseMatchInjuryProb: 0.004,
+  fatigueInjurySlope: 0.06,
+} as const;
+
+function getRelevantCoachRating(
+  focus: TrainingFocus,
+  head: number,
+  bat: number,
+  bowl: number,
+  field: number,
+  fitness: number
+): number {
+  switch (focus) {
+    case 'BATTING_PACE':
+    case 'BATTING_SPIN':
+    case 'POWER_HITTING':
+      return bat;
+    case 'BOWLING_ACCURACY':
+    case 'BOWLING_PACE_SEAM':
+    case 'BOWLING_SPIN_VARIATIONS':
+    case 'BOWLING_ALL_ROUND':
+    case 'DEATH_BOWLING':
+      return bowl;
+    case 'FIELDING':
+      return field;
+    case 'FITNESS':
+      return fitness;
+    default:
+      return head;
+  }
+}
+
+function pickWeightedDevAttribute(player: Player, focus: TrainingFocus, rng: SeededRNG): string | null {
+  const isBowler = isBowlerOption(player);
+  const isSpin = isSpinStyle(player.bowlingStyle);
+  let pool: string[];
+  switch (focus) {
+    case 'BATTING_PACE':
+      pool = ['batting.vsPace', 'batting.timing', 'batting.temperament'];
+      break;
+    case 'BATTING_SPIN':
+      pool = ['batting.vsSpin', 'batting.temperament', 'batting.timing'];
+      break;
+    case 'POWER_HITTING':
+      pool = ['batting.power', 'batting.timing', 'batting.vsPace'];
+      break;
+    case 'BOWLING_ACCURACY':
+      pool = isBowler ? ['bowling.accuracy', 'bowling.variations', 'bowling.deathSkill'] : ['batting.timing', 'fielding.ground'];
+      break;
+    case 'BOWLING_PACE_SEAM':
+      pool = isBowler && !isSpin ? ['bowling.swing', 'bowling.seam', 'bowling.speed', 'bowling.accuracy'] : ['bowling.accuracy', 'fielding.ground'];
+      break;
+    case 'BOWLING_SPIN_VARIATIONS':
+      pool = isBowler && isSpin ? ['bowling.spin', 'bowling.variations', 'bowling.accuracy'] : ['bowling.accuracy', 'fielding.ground'];
+      break;
+    case 'BOWLING_ALL_ROUND':
+      pool = isBowler
+        ? isSpin
+          ? ['bowling.spin', 'bowling.accuracy', 'bowling.variations']
+          : ['bowling.seam', 'bowling.swing', 'bowling.accuracy', 'bowling.deathSkill']
+        : ['batting.timing', 'batting.vsPace'];
+      break;
+    case 'DEATH_BOWLING':
+      pool = isBowler ? ['bowling.deathSkill', 'bowling.accuracy', 'bowling.variations'] : ['batting.power', 'mental.composure'];
+      break;
+    case 'FIELDING':
+      pool = ['fielding.catching', 'fielding.ground', 'fielding.throwing'];
+      break;
+    case 'FITNESS':
+      pool = ['physical.stamina', 'batting.running', 'fielding.ground'];
+      break;
+    default:
+      if (player.role === 'PACE_BOWLER') {
+        pool = ['bowling.accuracy', 'bowling.seam', 'bowling.swing', 'bowling.deathSkill', 'bowling.speed'];
+      } else if (player.role === 'SPIN_BOWLER') {
+        pool = ['bowling.spin', 'bowling.accuracy', 'bowling.variations', 'bowling.deathSkill'];
+      } else if (player.role === 'ALL_ROUNDER_PACE' || player.role === 'ALL_ROUNDER_SPIN') {
+        pool = isSpin
+          ? ['batting.vsPace', 'batting.power', 'bowling.spin', 'bowling.accuracy']
+          : ['batting.vsPace', 'batting.power', 'bowling.seam', 'bowling.accuracy'];
+      } else if (player.role === 'WICKETKEEPER') {
+        pool = ['batting.vsPace', 'batting.vsSpin', 'batting.timing', 'fielding.wicketkeeping'];
+      } else {
+        pool = ['batting.vsPace', 'batting.vsSpin', 'batting.power', 'batting.timing', 'batting.temperament'];
+      }
+      break;
+  }
+  const eligible = pool.filter((k) => getPlayerAttr(player, k) < DEVELOPMENT_CONFIG.attrTrainingCap);
+  if (eligible.length === 0) return null;
+  return rng.pick(eligible);
 }
 
 const INJURY_TYPES: { type: string; severity: 'MINOR' | 'MODERATE' | 'SEVERE'; minDays: number; maxDays: number }[] = [
@@ -79,14 +180,18 @@ export function processDailyTeamCondition(state: GameState, rng: SeededRNG): str
         intensity: 'NORMAL',
       };
 
+      const dailyRec =
+        FATIGUE_CONFIG.baseDailyRecovery +
+        Math.max(0, (fitnessCoach?.rating ?? 65) - 60) * FATIGUE_CONFIG.fitnessCoachFactor +
+        team.facilities.medicalCenter * FATIGUE_CONFIG.medicalLevelFactor;
+
       if (plan.focus === 'REST') {
-        const restRecovery = 12 + medicalBonus * 6 + Math.max(0, (fitnessCoach?.rating ?? 65) - 60) * 0.08;
+        const restRecovery = dailyRec * FATIGUE_CONFIG.restMultiplier;
         player.fatigue = Math.max(0, Number((player.fatigue - restRecovery).toFixed(1)));
         player.physical.fitness = Math.min(100, player.physical.fitness + 3);
       } else {
-        const baseRecovery = 5.5 + ((fitnessCoach?.rating ?? 65) - 60) * 0.08 + medicalBonus * 4;
-        const intensityLoad = plan.intensity === 'HEAVY' ? 4.5 : plan.intensity === 'LIGHT' ? -1.5 : 0;
-        player.fatigue = Math.max(0, Math.min(100, Number((player.fatigue - baseRecovery + intensityLoad).toFixed(1))));
+        const intensityLoad = plan.intensity === 'HEAVY' ? 2.0 : plan.intensity === 'LIGHT' ? -0.5 : 0;
+        player.fatigue = Math.max(0, Math.min(100, Number((player.fatigue - dailyRec + intensityLoad).toFixed(1))));
       }
 
       // 3. Training injury risk (if high fatigue + heavy intensity)
@@ -120,35 +225,89 @@ export function processDailyTeamCondition(state: GameState, rng: SeededRNG): str
         continue;
       }
 
-      // 4. Attribute progression check (every ~7 days or small daily roll)
-      const currentOvr = getPlayerOverall(player);
-      const roomToGrow = Math.max(0, player.hidden.potential - currentOvr);
-      const ageFactor = player.age <= 22 ? 1.45 : player.age <= 26 ? 1.1 : player.age <= 30 ? 0.6 : 0.2;
-      const intensityMult = plan.intensity === 'HEAVY' ? 1.35 : plan.intensity === 'NORMAL' ? 1.0 : 0.6;
-      const coachBoost =
-        1 +
-        ((headCoach?.rating ?? 65) - 65) * 0.008 +
-        trainingGroundBonus;
-
-      const growChance =
-        0.085 *
-        (roomToGrow > 0 ? 1 + roomToGrow * 0.04 : 0.2) *
-        ageFactor *
-        intensityMult *
-        coachBoost *
-        (player.hidden.developmentRate / 65);
-
-      if (plan.focus !== 'REST' && plan.focus !== 'NONE' && rng.chance(growChance)) {
-        applyFocusGrowth(player, plan.focus, batCoach?.rating ?? 70, bowlCoach?.rating ?? 70, fieldCoach?.rating ?? 70, rng);
-        improvedIds.push(pid);
+      // 4. Daily XP accumulation (monthly tick converts XP into OVR gains)
+      if (plan.focus !== 'REST') {
+        const intensity = DEVELOPMENT_CONFIG.intensityMult[plan.intensity];
+        const relevantCoach = getRelevantCoachRating(
+          plan.focus,
+          headCoach?.rating ?? 70,
+          batCoach?.rating ?? 70,
+          bowlCoach?.rating ?? 70,
+          fieldCoach?.rating ?? 70,
+          fitnessCoach?.rating ?? 70
+        );
+        const coach = 1 + (relevantCoach - 70) * 0.008;
+        const facilityLevel = player.age <= 21 ? team.facilities.academy : team.facilities.trainingGround;
+        const facility = 1 + 0.06 * (facilityLevel - 1);
+        player.xp = (player.xp ?? 0) + intensity * coach * facility;
+        if (plan.focus === 'FITNESS') {
+          player.physical.fitness = Math.min(100, player.physical.fitness + 1.5);
+        }
       }
 
-      // 5. Playing time happiness & morale drift
+      // 5. Playing time happiness & morale drift (10% toward target daily)
       const isStarter = team.playingXIIds.includes(pid);
-      if (player.playingTimePromise === 'STARTER' && !isStarter && state.clock.phase === 'LEAGUE') {
-        player.happiness = Math.max(20, player.happiness - 1);
-      } else if (isStarter) {
-        player.happiness = Math.min(98, player.happiness + 0.5);
+      const isSub = team.impactPlayerIds.includes(pid);
+      let happinessTarget = 70;
+      if (player.playingTimePromise === 'STARTER') {
+        happinessTarget += isStarter ? 10 : state.clock.phase === 'LEAGUE' ? -25 : 0;
+      } else if (player.playingTimePromise === 'ROTATION') {
+        happinessTarget += isStarter || isSub ? 10 : state.clock.phase === 'LEAGUE' ? -12 : 0;
+      }
+      const expectedValueCr = Math.max(0.5, (getPlayerOverall(player) - 55) * 0.45);
+      if (player.contract.salaryCr > 0 && player.contract.salaryCr < expectedValueCr * 0.5) {
+        happinessTarget -= 10;
+      }
+      happinessTarget = Math.max(10, Math.min(98, happinessTarget));
+      player.happiness = Math.max(
+        10,
+        Math.min(99, Number((player.happiness + (happinessTarget - player.happiness) * 0.1).toFixed(1)))
+      );
+
+      // 6. Unhappy player conversations & role promise tracking
+      if (team.id === state.userTeamId) {
+        if (player.happiness < 40) {
+          player.unhappyDays = (player.unhappyDays ?? 0) + 1;
+          if (player.unhappyDays >= 10 && state.clock.day - (player.lastConversationDay ?? -999) >= 14) {
+            player.lastConversationDay = state.clock.day;
+            state.inbox.unshift({
+              id: `msg_conv_${state.clock.day}_${pid}`,
+              day: state.clock.day,
+              seasonNumber: state.clock.seasonNumber,
+              category: 'MEDIA',
+              title: `Player Concern: ${player.name}`,
+              body: `${player.name} is unhappy with their current situation (Happiness ${Math.round(player.happiness)}). How would you like to respond?`,
+              isRead: false,
+              actionRequired: true,
+              conversationPlayerId: pid,
+              conversationOptions: [
+                { id: 'PROMISE_ROLE', label: 'Promise a regular role (next 25 days)' },
+                { id: 'EXPLAIN_HONESTLY', label: 'Explain squad situation honestly' },
+                { id: 'LIST_FOR_TRADE', label: 'Make available for trade' },
+              ],
+            });
+          }
+        } else {
+          player.unhappyDays = 0;
+        }
+
+        if (player.rolePromise && state.clock.day >= player.rolePromise.deadlineDay) {
+          const playedSince = player.careerStats.matches - player.rolePromise.startMatches;
+          if (playedSince < player.rolePromise.minMatches) {
+            player.happiness = Math.max(5, player.happiness - 30);
+            team.dressingRoomCohesion = Math.max(10, team.dressingRoomCohesion - 5);
+            state.inbox.unshift({
+              id: `msg_promise_broken_${state.clock.day}_${pid}`,
+              day: state.clock.day,
+              seasonNumber: state.clock.seasonNumber,
+              category: 'BOARD',
+              title: `Broken Promise: ${player.name}`,
+              body: `${player.name} only featured in ${playedSince} match(es) against the promised ${player.rolePromise.minMatches}. Happiness (-30) and dressing room cohesion (-5) dropped.`,
+              isRead: false,
+            });
+          }
+          player.rolePromise = null;
+        }
       }
     }
 
@@ -165,68 +324,53 @@ export function processDailyTeamCondition(state: GameState, rng: SeededRNG): str
   return improvedIds;
 }
 
-function applyFocusGrowth(
-  player: Player,
-  focus: PlayerTrainingPlan['focus'],
-  batCoach: number,
-  bowlCoach: number,
-  fieldCoach: number,
-  rng: SeededRNG
-): void {
-  switch (focus) {
-    case 'BATTING_PACE':
-      if (rng.chance(0.55 + (batCoach - 65) * 0.005)) addTrainingDelta(player, 'batting', 'vsPace', 1);
-      addTrainingDelta(player, 'batting', 'timing', 1);
-      break;
-    case 'BATTING_SPIN':
-      addTrainingDelta(player, 'batting', 'vsSpin', 1);
-      addTrainingDelta(player, 'batting', 'temperament', 1);
-      break;
-    case 'POWER_HITTING':
-      addTrainingDelta(player, 'batting', 'power', 1);
-      break;
-    case 'BOWLING_ACCURACY':
-      if (player.bowlingStyle !== 'NONE') {
-        addTrainingDelta(player, 'bowling', 'accuracy', 1);
-        if (rng.chance(0.5 + (bowlCoach - 65) * 0.005)) addTrainingDelta(player, 'bowling', 'variations', 1);
+export function processMonthlyDevelopment(state: GameState, rng: SeededRNG): string[] {
+  const improvedIds: string[] = [];
+  for (const team of Object.values(state.teams)) {
+    for (const pid of team.squadIds) {
+      const p = state.players[pid];
+      if (!p || p.isRetired) continue;
+      const ovr = getPlayerOverall(p);
+      const room = Math.max(0, p.hidden.potential - ovr);
+      if (room === 0 || ovr >= 78) {
+        p.xp = 0;
+        continue;
       }
-      break;
-    case 'BOWLING_PACE_SEAM':
-      if (player.bowlingStyle !== 'NONE' && !isSpinStyle(player.bowlingStyle)) {
-        addTrainingDelta(player, 'bowling', 'swing', 1);
-        addTrainingDelta(player, 'bowling', 'seam', 1);
-        if (rng.chance(0.45 + (bowlCoach - 65) * 0.005)) addTrainingDelta(player, 'bowling', 'speed', 1);
+      const ageRate =
+        p.age <= 21 ? 1.0 : p.age <= 24 ? 0.75 : p.age <= 27 ? 0.45 : p.age <= 30 ? 0.2 : 0;
+      const xp = p.xp ?? 0;
+      let gain = (xp / DEVELOPMENT_CONFIG.xpDivisor) * ageRate * (p.hidden.developmentRate / 70) * Math.min(1, room / 10);
+      if (ovr >= 76) gain *= 0.4;
+      const seasonGained = p.seasonOvrGained ?? 0;
+      gain = Math.min(gain, room, Math.max(0, DEVELOPMENT_CONFIG.seasonCap - seasonGained));
+      const total = gain + (p.xpCarry ?? 0);
+      const targetSteps = Math.floor(total);
+      p.xpCarry = Number((total - targetSteps).toFixed(4));
+      p.xp = 0;
+
+      if (targetSteps <= 0) continue;
+
+      const focus = team.trainingPlans[pid]?.focus ?? 'NONE';
+      const targetOvr = Math.min(p.hidden.potential, ovr + targetSteps);
+      let safety = 0;
+      while (getPlayerOverall(p) < targetOvr && safety < 24) {
+        safety++;
+        const key = pickWeightedDevAttribute(p, focus, rng);
+        if (!key) break;
+        const applied = addModifier(p, key, 1);
+        if (applied <= 0) break;
       }
-      break;
-    case 'BOWLING_SPIN_VARIATIONS':
-      if (player.bowlingStyle !== 'NONE' && isSpinStyle(player.bowlingStyle)) {
-        addTrainingDelta(player, 'bowling', 'spin', 1);
-        addTrainingDelta(player, 'bowling', 'variations', 1);
+      const gainedOvr = Math.max(0, getPlayerOverall(p) - ovr);
+      if (gainedOvr > 0) {
+        p.seasonOvrGained = seasonGained + gainedOvr;
+        improvedIds.push(pid);
       }
-      break;
-    case 'BOWLING_ALL_ROUND':
-      if (player.bowlingStyle !== 'NONE') {
-        addTrainingDelta(player, 'bowling', 'accuracy', 1);
-        addTrainingDelta(player, 'bowling', 'variations', 1);
-        if (isSpinStyle(player.bowlingStyle)) addTrainingDelta(player, 'bowling', 'spin', 1);
-        else addTrainingDelta(player, 'bowling', 'seam', 1);
-      }
-      break;
-    case 'DEATH_BOWLING':
-      if (player.bowlingStyle !== 'NONE') {
-        addTrainingDelta(player, 'bowling', 'deathSkill', 1);
-        if (rng.chance(0.45 + (bowlCoach - 65) * 0.005)) addTrainingDelta(player, 'bowling', 'accuracy', 1);
-      }
-      break;
-    case 'FIELDING':
-      if (rng.chance(0.55 + (fieldCoach - 65) * 0.005)) addTrainingDelta(player, 'fielding', 'catching', 1);
-      addTrainingDelta(player, 'fielding', 'ground', 1);
-      break;
-    case 'FITNESS':
-      addTrainingDelta(player, 'physical', 'stamina', 1);
-      player.physical.fitness = Math.min(100, player.physical.fitness + 2);
-      break;
+    }
   }
+  if (improvedIds.length > 0) {
+    gameEvents.emit('TRAINING_COMPLETED', { day: state.clock.day, improvedPlayerIds: improvedIds });
+  }
+  return improvedIds;
 }
 
 export function autoAssignBenchTraining(team: Team, players: Record<string, Player>): number {
@@ -302,24 +446,55 @@ export function applyPostMatchCondition(
   }
 
   const medicalBonus = team.facilities.medicalCenter * 0.08;
+  const fixture = state && matchResult ? state.fixtures.find((f) => f.id === matchResult.matchId) : undefined;
+  const isAway = fixture ? fixture.homeTeamId !== team.id : false;
 
   for (const pid of participantIds) {
     const p = players[pid];
     if (!p) continue;
     const ballsFaced = ballsFacedMap.get(pid) ?? 0;
     const ballsBowled = ballsBowledMap.get(pid) ?? 0;
-    const rawWorkload = 6 + ballsBowled * 0.45 + ballsFaced * 0.16;
+    const isKeeper = pid === team.wicketkeeperId || p.role === 'WICKETKEEPER';
+    const bowlCost = isSpinStyle(p.bowlingStyle) ? FATIGUE_CONFIG.spinBallCost : FATIGUE_CONFIG.paceBallCost;
+    const rawWorkload =
+      FATIGUE_CONFIG.matchBase +
+      ballsBowled * bowlCost +
+      ballsFaced * FATIGUE_CONFIG.facedBallCost +
+      (isKeeper ? FATIGUE_CONFIG.keeperBonus : 0) +
+      (isAway ? FATIGUE_CONFIG.awayBonus : 0);
     const staminaScale = Math.max(0.72, Math.min(1.25, 1.15 - (p.physical.stamina - 50) * 0.006));
     const fatigueGain = Math.round(rawWorkload * staminaScale);
 
     p.fatigue = Math.min(100, Number((p.fatigue + fatigueGain).toFixed(1)));
     p.morale = Math.max(20, Math.min(99, p.morale + (won ? rng.int(2, 5) : -rng.int(1, 4))));
-    p.form = Math.max(20, Math.min(99, p.form + (won ? rng.int(1, 3) : -rng.int(0, 2))));
 
-    // Match confidence & grooming from actual match performance
+    // Match XP accumulation (monthly tick converts XP into OVR gains)
+    const isPlayoff = matchResult ? matchResult.stage !== 'LEAGUE' : false;
+    p.xp =
+      (p.xp ?? 0) +
+      DEVELOPMENT_CONFIG.matchBaseXp +
+      ballsFaced * DEVELOPMENT_CONFIG.matchXpPerBallFaced +
+      ballsBowled * DEVELOPMENT_CONFIG.matchXpPerBallBowled +
+      (isPlayoff ? DEVELOPMENT_CONFIG.matchPlayoffBonusXp : 0);
+
+    // Rolling form: form = 0.7*form + 0.3*perf
     if (matchResult) {
       const batEntry = [...matchResult.innings1.batters, ...matchResult.innings2.batters].find((b) => b.playerId === pid);
       const bowlEntry = [...matchResult.innings1.bowlers, ...matchResult.innings2.bowlers].find((bw) => bw.playerId === pid);
+
+      let matchRating = 6.0;
+      if (batEntry && (batEntry.balls > 0 || batEntry.isOut)) {
+        const sr = batEntry.balls > 0 ? (batEntry.runs / batEntry.balls) * 100 : 100;
+        matchRating += (batEntry.runs - 18) * 0.06 + (sr - 125) * 0.015;
+      }
+      if (bowlEntry && bowlEntry.balls > 0) {
+        const econ = bowlEntry.runs / (bowlEntry.balls / 6);
+        matchRating += bowlEntry.wickets * 1.1 + (8.2 - econ) * 0.35;
+      }
+      if (won) matchRating += 0.3;
+      matchRating = Math.max(1, Math.min(10, matchRating));
+      const perf = Math.max(10, Math.min(95, 50 + (matchRating - 6) * 14));
+      p.form = Math.max(10, Math.min(95, Number((0.7 * p.form + 0.3 * perf).toFixed(1))));
 
       const goodInnings = batEntry && (batEntry.runs >= 35 || (batEntry.runs >= 25 && batEntry.balls <= 16));
       const goodSpell =
@@ -327,33 +502,17 @@ export function applyPostMatchCondition(
         (bowlEntry.wickets >= 2 || (bowlEntry.balls >= 18 && bowlEntry.runs / (bowlEntry.balls / 6) <= 7.0));
 
       if (goodInnings || goodSpell) {
-        p.form = Math.min(99, p.form + rng.int(4, 7));
         p.morale = Math.min(99, p.morale + rng.int(3, 5));
       }
-
-      // Experience & grooming for inexperienced / high-potential players who play matches
-      if (rng.chance(0.28)) {
-        addTrainingDelta(p, 'mental', rng.chance(0.5) ? 'composure' : 'consistency', 1);
-      }
-      const room = p.hidden.potential - getPlayerOverall(p);
-      const isProspect = p.careerStats.matches < 45 || p.age <= 24;
-      if (isProspect && room > 0 && rng.chance(0.32 + Math.min(0.25, room * 0.02))) {
-        if (isBowlerOption(p) && (bowlEntry?.balls ?? 0) >= 12) {
-          const stat = rng.pick(['accuracy', 'variations', 'deathSkill']);
-          addTrainingDelta(p, 'bowling', stat, 1);
-        } else if ((batEntry?.balls ?? 0) >= 6) {
-          const stat = rng.pick(['vsPace', 'vsSpin', 'timing', 'power']);
-          addTrainingDelta(p, 'batting', stat, 1);
-        }
-      }
+    } else {
+      p.form = Math.max(10, Math.min(95, Number((p.form + (won ? 1.5 : -1)).toFixed(1))));
     }
 
-    // Match injury risk (scales with high fatigue)
+    // Match injury risk: 0.004 * (proneness/50) * (1 + max(0, fatigue-45)*0.06)
     const matchInjuryProb =
-      0.0025 *
-      (1 + Math.max(0, p.fatigue - 50) * 0.04) *
-      (p.physical.injuryProneness / 45) *
-      (1 - medicalBonus * 0.4);
+      FATIGUE_CONFIG.baseMatchInjuryProb *
+      (p.physical.injuryProneness / 50) *
+      (1 + Math.max(0, p.fatigue - 45) * FATIGUE_CONFIG.fatigueInjurySlope);
     if (!p.injury && rng.chance(matchInjuryProb)) {
       const inj = rng.pick(INJURY_TYPES);
       const days = Math.max(2, Math.round(rng.int(inj.minDays, inj.maxDays) * (1 - medicalBonus * 0.3)));
@@ -377,6 +536,17 @@ export function applyPostMatchCondition(
       }
     }
   }
+
+  // Benched players drift 1 point per match toward 50 form
+  for (const pid of team.squadIds) {
+    if (participantIds.has(pid)) continue;
+    const p = players[pid];
+    if (!p || p.isRetired) continue;
+    if (p.form !== 50) {
+      const delta = Math.sign(50 - p.form) * Math.min(1, Math.abs(50 - p.form));
+      p.form = Number((p.form + delta).toFixed(1));
+    }
+  }
 }
 
 export function processOffSeasonProgression(state: GameState, rng: SeededRNG): string[] {
@@ -385,87 +555,100 @@ export function processOffSeasonProgression(state: GameState, rng: SeededRNG): s
     if (p.isRetired) continue;
     p.age += 1;
     p.fatigue = 0;
+    p.seasonOvrGained = 0;
 
-    // Age curve decline for 33+
+    // Off-season decline (age >= 33)
     if (p.age >= 33) {
-      const drop = p.age >= 36 ? 3 : 1;
-      p.physical.stamina = Math.max(35, p.physical.stamina - drop * 2);
-      p.bowling.speed = Math.max(25, p.bowling.speed - drop);
-      p.batting.power = Math.max(30, p.batting.power - (p.age >= 35 ? 2 : 0));
+      const d = Math.round((p.age - 32) * rng.float(0.8, 1.6) * (p.physical.injuryProneness / 100 + 0.55));
+      const declineKeys =
+        isBowlerOption(p) && !isSpinStyle(p.bowlingStyle)
+          ? ['bowling.speed', 'bowling.accuracy', 'batting.power', 'batting.running', 'physical.stamina', 'fielding.ground']
+          : ['batting.power', 'batting.timing', 'batting.running', 'physical.stamina', 'fielding.ground'];
+      for (let i = 0; i < d; i++) {
+        const k = rng.pick(declineKeys);
+        if (getPlayerAttr(p, k) > 25) {
+          addModifier(p, k, -1);
+        }
+      }
     }
 
-    // Retirement check
-    if (p.age >= 39 || (p.age >= 36 && rng.chance(0.35))) {
+    // Retirement check: max(0, (age-32)*0.15), doubled if uncontracted, forced at 40
+    const baseRetireChance = Math.max(0, (p.age - DEVELOPMENT_CONFIG.retirementStartAge) * DEVELOPMENT_CONFIG.retirementSlope);
+    const retireChance = p.contract.teamId === null ? baseRetireChance * 2 : baseRetireChance;
+    if (p.age >= DEVELOPMENT_CONFIG.forcedRetirementAge || rng.chance(retireChance)) {
       p.isRetired = true;
       retiredNames.push(p.name);
+      if (isHallOfFameEligible(p)) {
+        p.hallOfFame = true;
+        if (!state.hallOfFameIds) state.hallOfFameIds = [];
+        if (!state.hallOfFameIds.includes(p.id)) state.hallOfFameIds.push(p.id);
+      }
       if (p.contract.teamId && state.teams[p.contract.teamId]) {
         const t = state.teams[p.contract.teamId];
         t.squadIds = t.squadIds.filter((id) => id !== p.id);
         t.playingXIIds = t.playingXIIds.filter((id) => id !== p.id);
         t.finances.playerWagesCr = Number(Math.max(0, t.finances.playerWagesCr - p.contract.salaryCr).toFixed(2));
-        t.finances.purseRemainingCr = Number((t.finances.salaryCapCr - t.finances.playerWagesCr).toFixed(2));
+        recomputePurse(t);
       }
       p.contract.teamId = null;
       p.contract.yearsRemaining = 0;
     }
   }
 
-  // Off-season coaching: coaches identify and improve each player's weakest area
-  const userImprovements: string[] = [];
-  for (const team of Object.values(state.teams)) {
-    const batCoach = team.staff.find((s) => s.role === 'BATTING_COACH')?.rating ?? 70;
-    const bowlCoach = team.staff.find((s) => s.role === 'BOWLING_COACH')?.rating ?? 70;
-    const facilityBoost = team.facilities.trainingGround * 0.12;
-
-    for (const pid of team.squadIds) {
-      const p = state.players[pid];
-      if (!p || p.isRetired || p.age >= 35) continue;
-      const room = Math.max(0, p.hidden.potential - getPlayerOverall(p));
-      const gain = room >= 8 && batCoach + bowlCoach >= 150 ? 2 : 1;
-
-      if (p.role === 'PACE_BOWLER' || p.role === 'SPIN_BOWLER' || p.role === 'ALL_ROUNDER_PACE' || p.role === 'ALL_ROUNDER_SPIN') {
-        const bowlKeys = isSpinStyle(p.bowlingStyle)
-          ? (['accuracy', 'spin', 'variations', 'deathSkill'] as const)
-          : (['accuracy', 'seam', 'swing', 'deathSkill'] as const);
-        let weakestBowl: (typeof bowlKeys)[number] = bowlKeys[0];
-        for (const k of bowlKeys) {
-          if (p.bowling[k] < p.bowling[weakestBowl]) weakestBowl = k;
-        }
-        if (rng.chance(0.65 + facilityBoost)) {
-          addTrainingDelta(p, 'bowling', weakestBowl, gain);
-          if (team.id === state.userTeamId && userImprovements.length < 8) {
-            userImprovements.push(`${p.name} (+${gain} ${weakestBowl})`);
-          }
-        }
-      }
-
-      if (p.role !== 'PACE_BOWLER' && p.role !== 'SPIN_BOWLER') {
-        const batKeys = ['vsPace', 'vsSpin', 'power', 'timing', 'temperament'] as const;
-        let weakestBat: (typeof batKeys)[number] = batKeys[0];
-        for (const k of batKeys) {
-          if (p.batting[k] < p.batting[weakestBat]) weakestBat = k;
-        }
-        if (rng.chance(0.65 + facilityBoost)) {
-          addTrainingDelta(p, 'batting', weakestBat, gain);
-          if (team.id === state.userTeamId && userImprovements.length < 8) {
-            userImprovements.push(`${p.name} (+${gain} ${weakestBat})`);
-          }
-        }
-      }
-    }
-  }
-
-  if (userImprovements.length > 0) {
-    state.inbox.unshift({
-      id: `msg_offseason_coach_${state.clock.seasonNumber}`,
-      day: state.clock.day,
-      seasonNumber: state.clock.seasonNumber,
-      category: 'SCOUTING',
-      title: 'Off-Season Coaching Report',
-      body: `Coaches targeted weak areas over the off-season: ${userImprovements.join(', ')}.`,
-      isRead: false,
-    });
-  }
-
   return retiredNames;
+}
+
+export function resolvePlayerConversation(
+  state: GameState,
+  messageId: string,
+  optionId: 'PROMISE_ROLE' | 'EXPLAIN_HONESTLY' | 'LIST_FOR_TRADE',
+  rng: SeededRNG
+): { ok: boolean; outcomeText: string } {
+  const msg = state.inbox.find((m) => m.id === messageId);
+  if (!msg || !msg.conversationPlayerId || msg.selectedConversationOptionId) {
+    return { ok: false, outcomeText: 'Conversation already resolved.' };
+  }
+  const player = state.players[msg.conversationPlayerId];
+  const team = state.teams[state.userTeamId];
+  if (!player || !team) return { ok: false, outcomeText: 'Player not found.' };
+
+  msg.selectedConversationOptionId = optionId;
+  msg.actionRequired = false;
+  msg.isRead = true;
+
+  if (optionId === 'PROMISE_ROLE') {
+    player.happiness = Math.min(99, player.happiness + 15);
+    player.playingTimePromise = 'STARTER';
+    player.unhappyDays = 0;
+    player.rolePromise = {
+      role: 'STARTER',
+      deadlineDay: state.clock.day + 25,
+      minMatches: 3,
+      startMatches: player.careerStats.matches,
+    };
+    return { ok: true, outcomeText: `Promised ${player.name} a regular role (+15 happiness).` };
+  }
+
+  if (optionId === 'EXPLAIN_HONESTLY') {
+    const captain = team.captainId ? state.players[team.captainId] : undefined;
+    const captainLeadership = captain?.mental.leadership ?? 70;
+    const successChance = 0.3 + captainLeadership / 200 + player.hidden.professionalism / 300;
+    const accepted = rng.chance(successChance);
+    player.happiness = Math.max(5, Math.min(99, player.happiness + (accepted ? 8 : -8)));
+    if (accepted) player.unhappyDays = 0;
+    return {
+      ok: true,
+      outcomeText: accepted
+        ? `${player.name} appreciated your honesty (+8 happiness).`
+        : `${player.name} was unconvinced (-8 happiness).`,
+    };
+  }
+
+  // LIST_FOR_TRADE
+  player.availableForTrade = true;
+  player.unhappyDays = 0;
+  return {
+    ok: true,
+    outcomeText: `${player.name} made available for trade (10% reduced asking price).`,
+  };
 }

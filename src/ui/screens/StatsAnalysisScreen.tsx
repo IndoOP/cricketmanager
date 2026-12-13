@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, BarChart3, Search } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
 import { Player, PlayerRole, PlayerSeasonStats } from '../../engine/types';
 import { formatRole, getBattingRating, getBowlingRating, getPlayerOverall } from '../../engine/playerUtils';
+import { getKnownRatings } from '../../engine/scoutingEngine';
 
 type ScopeFilter = 'MY_TEAM' | 'LEAGUE_TEAMS' | 'SPECIFIC_TEAM' | 'UNSOLD' | 'ALL';
 type StatCategory = 'BATTING' | 'BOWLING' | 'FIELDING';
@@ -120,7 +121,7 @@ export const StatsAnalysisScreen: React.FC = () => {
         case 'name':
           return p.name;
         case 'ovr':
-          return getPlayerOverall(p);
+          return getKnownRatings(game, p.id).ovrMid;
         case 'matches':
           return st.matches;
         case 'innings':
@@ -459,7 +460,7 @@ export const StatsAnalysisScreen: React.FC = () => {
                     </td>
                     <td className="px-3 py-2 text-slate-400">{formatRole(p.role)}</td>
                     <td className="px-3 py-2 text-right font-bold text-emerald-400">
-                      {getPlayerOverall(p)}
+                      {getKnownRatings(game, p.id).displayOvr}
                       <span className="ml-1 text-[10px] font-normal text-slate-500">
                         ({category === 'BOWLING' ? getBowlingRating(p) : getBattingRating(p)})
                       </span>

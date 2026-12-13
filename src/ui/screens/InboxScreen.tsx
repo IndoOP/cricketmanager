@@ -3,7 +3,7 @@ import { Mail, MessageSquare, CheckCircle2 } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
 
 export const InboxScreen: React.FC = () => {
-  const { game, markInboxRead, answerPressConference } = useGameStore();
+  const { game, markInboxRead, answerPressConference, answerPlayerConversation, switchUserClub } = useGameStore();
   if (!game) return null;
 
   return (
@@ -66,6 +66,67 @@ export const InboxScreen: React.FC = () => {
                           {selected && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
                           {opt.label}
                         </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {msg.conversationOptions && (
+              <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-400">
+                  <MessageSquare className="h-3.5 w-3.5" /> Player Conversation
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {msg.conversationOptions.map((opt) => {
+                    const selected = msg.selectedConversationOptionId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        disabled={Boolean(msg.selectedConversationOptionId)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          answerPlayerConversation(msg.id, opt.id);
+                        }}
+                        className={`rounded-lg border p-2.5 text-left text-xs transition ${
+                          selected
+                            ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200'
+                            : msg.selectedConversationOptionId
+                            ? 'border-slate-800 bg-slate-950/40 text-slate-500'
+                            : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-amber-400'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1 font-medium">
+                          {selected && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
+                          {opt.label}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {msg.jobOfferTeamIds && msg.jobOfferTeamIds.length > 0 && (
+              <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
+                <div className="text-xs font-semibold text-emerald-400">Franchise Job Offers</div>
+                <div className="flex flex-wrap gap-2">
+                  {msg.jobOfferTeamIds.map((tid) => {
+                    const t = game.teams[tid];
+                    if (!t) return null;
+                    const isCurrent = game.userTeamId === tid;
+                    return (
+                      <button
+                        key={tid}
+                        disabled={isCurrent}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          switchUserClub(tid);
+                        }}
+                        className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+                      >
+                        {isCurrent ? `Managing ${t.shortName}` : `Join ${t.name}`}
                       </button>
                     );
                   })}

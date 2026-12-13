@@ -8,6 +8,7 @@ import {
   StatDerivedBatting,
   StatMatchup,
 } from './types';
+import { ensureRatingLayers, recomputeRatings, setBaseRating } from './ratingLayers';
 
 /**
  * Stat-driven batting model.
@@ -131,7 +132,7 @@ export function deriveBattingFromProfile(p: Player): StatDerivedBatting | undefi
     const avg = r.rpb / Math.max(0.01, r.wicket); // runs per dismissal
     const sr = r.rpb * 100;
     const z = 0.55 * ((avg - LEAGUE_AVG) / 8) + 0.45 * ((sr - LEAGUE_SR) / 13);
-    return clamp(66 + 13 * z, 22, 97);
+    return clamp(66 + 13 * z, 22, 92);
   };
 
   const paceW = pace.balls / Math.max(1, pace.balls + spin.balls);
@@ -144,9 +145,9 @@ export function deriveBattingFromProfile(p: Player): StatDerivedBatting | undefi
   return {
     vsPace: Math.round(skill(pace)),
     vsSpin: Math.round(skill(spin)),
-    power: Math.round(clamp(58 + 40 * Math.log(Math.max(0.2, sixRel)), 25, 97)),
-    timing: Math.round(clamp(64 + 40 * Math.log(Math.max(0.3, 0.6 * fourRel + 0.4 * rotRel)), 25, 96)),
-    temperament: Math.round(clamp(66 - 34 * Math.log(Math.max(0.3, wicketRel)), 25, 96)),
+    power: Math.round(clamp(58 + 40 * Math.log(Math.max(0.2, sixRel)), 25, 92)),
+    timing: Math.round(clamp(64 + 40 * Math.log(Math.max(0.3, 0.6 * fourRel + 0.4 * rotRel)), 25, 92)),
+    temperament: Math.round(clamp(66 - 34 * Math.log(Math.max(0.3, wicketRel)), 25, 92)),
   };
 }
 
@@ -207,32 +208,31 @@ export function attachBattingProfile(p: Player, raw: RawStatsEntry, keepCurrentR
 
   const derived = deriveBattingFromProfile(p)!;
   profile.base = derived;
-  if (!keepCurrentRatings) {
-    p.batting.vsPace = derived.vsPace;
-    p.batting.vsSpin = derived.vsSpin;
-    p.batting.power = derived.power;
-    p.batting.timing = derived.timing;
-    p.batting.temperament = derived.temperament;
+  ensureRatingLayers(p);
+  const keys: (keyof StatDerivedBatting)[] = ['vsPace', 'vsSpin', 'power', 'timing', 'temperament'];
+  for (const k of keys) {
+    setBaseRating(p, `batting.${k}`, derived[k]);
+    if (!keepCurrentRatings && p.mods) {
+      delete p.mods[`batting.${k}`];
+    }
   }
-  p.statMatchup = computeStatMatchup(p);
+  recomputeRatings(p);
 }
 
 /**
- * Recompute stat-derived ratings + matchup from profile (career + live). Training/ageing
- * offsets (current rating - previous base) are preserved on top of the new base.
+ * Recompute stat-derived ratings + matchup from profile (career + live).
+ * Writes ONLY to `baseRatings`, then calls `recomputeRatings` so `mods` never compound.
  */
 export function refreshBattingFromStats(p: Player): void {
   const bp = p.battingProfile;
   if (!bp) return;
   const next = deriveBattingFromProfile(p)!;
-  const prev = bp.base;
+  bp.base = next;
   const keys: (keyof StatDerivedBatting)[] = ['vsPace', 'vsSpin', 'power', 'timing', 'temperament'];
   for (const k of keys) {
-    const offset = p.batting[k] - prev[k];
-    p.batting[k] = clamp(Math.round(next[k] + offset), 1, 99);
+    setBaseRating(p, `batting.${k}`, next[k]);
   }
-  bp.base = next;
-  p.statMatchup = computeStatMatchup(p);
+  recomputeRatings(p);
 }
 
 /** Record one ball faced against a bowler type into the live profile. */
@@ -269,10 +269,10 @@ export function getStatMatchup(p: Player, isSpinBowler: boolean): MatchupRel | u
   if (!sm || !bp) return undefined;
   const m = isSpinBowler ? sm.spin : sm.pace;
   const vsKey = isSpinBowler ? 'vsSpin' : 'vsPace';
-  const offVs = p.batting[vsKey] - bp.base[vsKey];
-  const offTemper = p.batting.temperament - bp.base.temperament;
-  const offPower = p.batting.power - bp.base.power;
-  const offTiming = p.batting.timing - bp.base.timing;
+  const offVs = p.mods ? (p.mods[`batting.${vsKey}`] ?? 0) : (p.batting[vsKey] - bp.base[vsKey]);
+  const offTemper = p.mods ? (p.mods['batting.temperament'] ?? 0) : (p.batting.temperament - bp.base.temperament);
+  const offPower = p.mods ? (p.mods['batting.power'] ?? 0) : (p.batting.power - bp.base.power);
+  const offTiming = p.mods ? (p.mods['batting.timing'] ?? 0) : (p.batting.timing - bp.base.timing);
   return {
     wicketRel: m.wicketRel * Math.exp(-(offVs * 0.6 + offTemper * 0.4) * 0.02),
     fourRel: m.fourRel * Math.exp(offTiming * 0.012 + offVs * 0.006),

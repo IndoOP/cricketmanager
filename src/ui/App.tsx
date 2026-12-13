@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
   Mail,
@@ -19,37 +19,83 @@ import {
   CalendarClock,
   KeyRound,
   BarChart3,
+  Command,
+  Eye,
+  Sparkles,
+  Download,
 } from 'lucide-react';
 import { NavTab, useGameStore } from '../state/gameStore';
 import { formatGameDate } from '../engine/clock';
 import { StartScreen } from './screens/StartScreen';
-import { DashboardScreen } from './screens/DashboardScreen';
-import { InboxScreen } from './screens/InboxScreen';
-import { SquadScreen } from './screens/SquadScreen';
-import { TacticsTrainingScreen } from './screens/TacticsTrainingScreen';
-import { MatchCenterScreen } from './screens/MatchCenterScreen';
-import { AuctionScreen } from './screens/AuctionScreen';
-import { ScoutingTransfersScreen } from './screens/ScoutingTransfersScreen';
-import { FixturesStandingsScreen } from './screens/FixturesStandingsScreen';
-import { StatsAnalysisScreen } from './screens/StatsAnalysisScreen';
-import { FinancesClubScreen } from './screens/FinancesClubScreen';
 import { PlayerModal } from './components/PlayerModal';
 import { PlayerDatabaseEditorModal } from './components/PlayerDatabaseEditorModal';
+import { ClubCrest, SkeletonCard } from './components/kit';
 
-const NAV_ITEMS: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'DASHBOARD', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'INBOX', label: 'Inbox', icon: Mail },
-  { id: 'SQUAD', label: 'Squad & XI', icon: Users },
-  { id: 'TACTICS', label: 'Tactics', icon: Sliders },
-  { id: 'TRAINING', label: 'Training & Medical', icon: Dumbbell },
-  { id: 'MATCH_CENTER', label: 'Match Center', icon: Tv },
-  { id: 'AUCTION', label: 'Auction Room', icon: Gavel },
-  { id: 'SCOUTING', label: 'Scouting & Trades', icon: Search },
-  { id: 'FIXTURES', label: 'Fixtures & Table', icon: Calendar },
-  { id: 'STATS', label: 'Stats & Analytics', icon: BarChart3 },
-  { id: 'FINANCES', label: 'Finances', icon: Wallet },
-  { id: 'CLUB', label: 'Club & Records', icon: Trophy },
+const DashboardScreen = lazy(() => import('./screens/DashboardScreen').then((m) => ({ default: m.DashboardScreen })));
+const InboxScreen = lazy(() => import('./screens/InboxScreen').then((m) => ({ default: m.InboxScreen })));
+const SquadScreen = lazy(() => import('./screens/SquadScreen').then((m) => ({ default: m.SquadScreen })));
+const TacticsTrainingScreen = lazy(() =>
+  import('./screens/TacticsTrainingScreen').then((m) => ({ default: m.TacticsTrainingScreen }))
+);
+const MatchCenterScreen = lazy(() =>
+  import('./screens/MatchCenterScreen').then((m) => ({ default: m.MatchCenterScreen }))
+);
+const AuctionScreen = lazy(() => import('./screens/AuctionScreen').then((m) => ({ default: m.AuctionScreen })));
+const ScoutingTransfersScreen = lazy(() =>
+  import('./screens/ScoutingTransfersScreen').then((m) => ({ default: m.ScoutingTransfersScreen }))
+);
+const FixturesStandingsScreen = lazy(() =>
+  import('./screens/FixturesStandingsScreen').then((m) => ({ default: m.FixturesStandingsScreen }))
+);
+const StatsAnalysisScreen = lazy(() =>
+  import('./screens/StatsAnalysisScreen').then((m) => ({ default: m.StatsAnalysisScreen }))
+);
+const FinancesClubScreen = lazy(() =>
+  import('./screens/FinancesClubScreen').then((m) => ({ default: m.FinancesClubScreen }))
+);
+
+interface NavGroup {
+  group: string;
+  items: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    group: 'Club',
+    items: [
+      { id: 'DASHBOARD', label: "Manager's Desk", icon: LayoutDashboard },
+      { id: 'INBOX', label: 'Inbox', icon: Mail },
+      { id: 'CLUB', label: 'Club & Records', icon: Trophy },
+      { id: 'FINANCES', label: 'Finances', icon: Wallet },
+    ],
+  },
+  {
+    group: 'Matchday',
+    items: [
+      { id: 'MATCH_CENTER', label: 'Match Center', icon: Tv },
+      { id: 'SQUAD', label: 'Squad & XI', icon: Users },
+      { id: 'TACTICS', label: 'Tactics', icon: Sliders },
+      { id: 'TRAINING', label: 'Training & Medical', icon: Dumbbell },
+    ],
+  },
+  {
+    group: 'Market',
+    items: [
+      { id: 'AUCTION', label: 'Auction Room', icon: Gavel },
+      { id: 'SCOUTING', label: 'Scouting & Trades', icon: Search },
+    ],
+  },
+  {
+    group: 'Season',
+    items: [{ id: 'FIXTURES', label: 'Fixtures & Table', icon: Calendar }],
+  },
+  {
+    group: 'Analysis',
+    items: [{ id: 'STATS', label: 'Stats & Analytics', icon: BarChart3 }],
+  },
 ];
+
+const FLAT_NAV = NAV_GROUPS.flatMap((g) => g.items);
 
 export default function App() {
   const {
@@ -59,6 +105,7 @@ export default function App() {
     setActiveTab,
     selectedPlayerId,
     setSelectedPlayerId,
+    setActiveMatchFixtureId,
     advanceDay,
     simToNextEvent,
     saveCurrentGame,
@@ -67,7 +114,24 @@ export default function App() {
     toast,
     setToast,
     applyCustomPlayerToGame,
+    simProgress,
   } = useGameStore();
+
+  const [isSimmingDays, setIsSimmingDays] = useState<'DAY' | 'MATCH' | null>(null);
+  const [codeInput, setCodeInput] = useState('');
+  const [showDbEditor, setShowDbEditor] = useState(false);
+  const [showCmdPalette, setShowCmdPalette] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState('');
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [cbSafe, setCbSafe] = useState(false);
+
+  // Sync theme / accessibility classes on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('day-match', theme === 'light');
+    root.classList.toggle('reduced-motion', reducedMotion);
+    root.classList.toggle('cb-safe', cbSafe);
+  }, [theme, reducedMotion, cbSafe]);
 
   // Apply the user's team primary color as the app accent (CSS variables).
   useEffect(() => {
@@ -75,29 +139,26 @@ export default function App() {
     const team = game.teams[game.userTeamId];
     if (!team) return;
     const root = document.documentElement;
+    root.style.setProperty('--club-primary', team.primaryColor);
+    root.style.setProperty('--club-secondary', team.secondaryColor);
     root.style.setProperty('--ui-accent', team.primaryColor);
-    root.style.setProperty('--ui-accent-soft', `${team.primaryColor}22`);
+    root.style.setProperty('--ui-accent-soft', `${team.primaryColor}24`);
     root.style.setProperty('--ui-accent-border', `${team.primaryColor}55`);
-    // Contrast text color for accent backgrounds.
     const c = team.primaryColor.slice(1);
     const r = parseInt(c.slice(0, 2), 16);
     const g = parseInt(c.slice(2, 4), 16);
     const b = parseInt(c.slice(4, 6), 16);
     const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    root.style.setProperty('--ui-accent-text', lum > 0.5 ? '#0b1020' : '#ffffff');
+    root.style.setProperty('--ui-accent-text', lum > 0.55 ? '#070B14' : '#ffffff');
     root.style.setProperty('--ui-accent-hover', team.secondaryColor);
   }, [game]);
-
-  const [isSimmingDays, setIsSimmingDays] = useState<'DAY' | 'MATCH' | null>(null);
-  const [codeInput, setCodeInput] = useState('');
-  const [showDbEditor, setShowDbEditor] = useState(false);
 
   const handleAnimatedAdvanceDay = () => {
     setIsSimmingDays('DAY');
     setTimeout(() => {
       advanceDay();
       setIsSimmingDays(null);
-    }, 240);
+    }, reducedMotion ? 20 : 220);
   };
 
   const handleAnimatedSimToMatch = () => {
@@ -105,7 +166,7 @@ export default function App() {
     setTimeout(() => {
       simToNextEvent();
       setIsSimmingDays(null);
-    }, 380);
+    }, reducedMotion ? 20 : 340);
   };
 
   useEffect(() => {
@@ -114,9 +175,25 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast, setToast]);
 
+  // Keyboard shortcuts: Ctrl+K for command palette, Space for Continue
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'SELECT') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCmdPalette((v) => !v);
+        setCmdQuery('');
+        return;
+      }
+      if (e.key === 'Escape' && showCmdPalette) {
+        setShowCmdPalette(false);
+        return;
+      }
+      if (
+        e.code === 'Space' &&
+        !showCmdPalette &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'SELECT'
+      ) {
         if (game && !game.auction.isActive) {
           e.preventDefault();
           advanceDay();
@@ -125,7 +202,19 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [game, advanceDay]);
+  }, [game, advanceDay, showCmdPalette]);
+
+  const cmdResults = useMemo(() => {
+    if (!game || !showCmdPalette) return { tabs: FLAT_NAV, players: [] };
+    const q = cmdQuery.trim().toLowerCase();
+    const tabs = q ? FLAT_NAV.filter((t) => t.label.toLowerCase().includes(q)) : FLAT_NAV;
+    const players = q
+      ? Object.values(game.players)
+          .filter((p) => !p.isRetired && p.name.toLowerCase().includes(q))
+          .slice(0, 8)
+      : [];
+    return { tabs, players };
+  }, [game, showCmdPalette, cmdQuery]);
 
   if (!game) {
     return <StartScreen />;
@@ -133,83 +222,128 @@ export default function App() {
 
   const userTeam = game.teams[game.userTeamId];
   const unreadCount = game.inbox.filter((m) => !m.isRead).length;
+  const injuredCount = userTeam.squadIds.filter((id) => game.players[id]?.injury).length;
   const selectedPlayer = selectedPlayerId ? game.players[selectedPlayerId] : null;
 
+  const todaysUserMatch = game.fixtures.find(
+    (f) => !f.played && f.day === game.clock.day && (f.homeTeamId === userTeam.id || f.awayTeamId === userTeam.id)
+  );
+  const continueLabel = game.auction.isActive
+    ? 'Auction Room'
+    : todaysUserMatch
+    ? 'Play Match'
+    : 'Continue';
+
+  const handleSmartContinue = () => {
+    if (game.auction.isActive) {
+      setActiveTab('AUCTION');
+      return;
+    }
+    if (todaysUserMatch) {
+      setActiveMatchFixtureId(todaysUserMatch.id);
+      setActiveTab('MATCH_CENTER');
+      return;
+    }
+    handleAnimatedAdvanceDay();
+  };
+
   return (
-    <div className={`flex min-h-screen ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'}`}>
-      {/* Sidebar */}
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-800 bg-slate-900/95 lg:flex">
-        <div className="flex items-center gap-3 border-b border-slate-800 px-4 py-4">
-          <div
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-xs font-black text-white shadow shadow-accent"
-            style={{ backgroundColor: userTeam.primaryColor }}
-          >
-            {userTeam.shortName}
-          </div>
+    <div
+      className={`floodlight-glow flex min-h-screen ${
+        theme === 'dark' ? 'bg-[#070B14] text-slate-100' : 'bg-[#FAF6EE] text-slate-900'
+      }`}
+    >
+      {/* Sidebar (5 Grouped Sections) */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/80 bg-[#0D1424]/95 lg:flex">
+        <div className="flex items-center gap-3 border-b border-slate-800/80 px-4 py-4">
+          <ClubCrest shortName={userTeam.shortName} color={userTeam.primaryColor} size="md" />
           <div className="min-w-0">
-            <div className="truncate text-sm font-bold text-white">{userTeam.name}</div>
-            <div className="text-[11px] text-emerald-400">Season {game.clock.seasonNumber}</div>
+            <div className="truncate font-display text-base font-extrabold uppercase tracking-wide text-white">
+              {userTeam.name}
+            </div>
+            <div className="text-xs font-semibold text-rose-400">Broadcast Night • S{game.clock.seasonNumber}</div>
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setActiveTab(item.id)}
-                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold transition ${
-                  active
-                    ? 'bg-accent-soft border border-accent text-accent shadow-accent'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Icon className="h-4 w-4" />
-                  {item.label}
-                </span>
-                {item.id === 'INBOX' && unreadCount > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                      active ? 'bg-slate-950 text-emerald-400' : 'bg-emerald-500 text-slate-950'
-                    }`}
-                  >
-                    {unreadCount}
-                  </span>
-                )}
-                {item.id === 'MATCH_CENTER' && liveMatch && !liveMatch.finishedResult && (
-                  <span className="animate-pulse rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] font-black text-white">
-                    LIVE
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <nav className="flex-1 space-y-4 overflow-y-auto p-3">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.group}>
+              <div className="mb-1.5 px-3 text-[11px] font-extrabold uppercase tracking-widest text-slate-500">
+                {group.group}
+              </div>
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => setActiveTab(item.id)}
+                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                        active
+                          ? 'border border-rose-500/40 bg-rose-600/15 text-white shadow-sm'
+                          : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon className={`h-4 w-4 ${active ? 'text-rose-400' : 'text-slate-400'}`} />
+                        {item.label}
+                      </span>
+                      {item.id === 'INBOX' && unreadCount > 0 && (
+                        <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                          {unreadCount}
+                        </span>
+                      )}
+                      {item.id === 'TRAINING' && injuredCount > 0 && (
+                        <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[11px] font-bold text-slate-950 tabular-nums">
+                          {injuredCount}
+                        </span>
+                      )}
+                      {item.id === 'MATCH_CENTER' && liveMatch && !liveMatch.finishedResult && (
+                        <span className="animate-pulse rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-black text-white">
+                          LIVE
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
-        <div className="border-t border-slate-800 p-3 text-[11px] text-slate-500">
-          Shortcut: Press <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">Space</kbd> to advance day
+        <div className="border-t border-slate-800/80 p-3 space-y-2 text-xs text-slate-400">
+          <button
+            onClick={() => {
+              setShowCmdPalette(true);
+              setCmdQuery('');
+            }}
+            className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-300 hover:border-slate-700"
+          >
+            <span className="flex items-center gap-1.5">
+              <Command className="h-3.5 w-3.5 text-rose-400" /> Quick Jump
+            </span>
+            <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-400">Ctrl+K</kbd>
+          </button>
         </div>
       </aside>
 
       {/* Main Column */}
-      <div className="flex flex-1 flex-col min-w-0">
-        {/* Top Bar */}
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/95 px-5 py-3 backdrop-blur">
-          <div className="flex items-center gap-3">
-            <span className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white">
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Broadcast Bar */}
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0D1424]/95 px-4 py-2.5 backdrop-blur">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="scorebug-tag bg-slate-800 px-3 py-1 font-display text-xs font-bold uppercase tracking-wider text-white tabular-nums">
               {formatGameDate(game.clock)} • Day {game.clock.day}
             </span>
-            <span className="rounded-lg border border-accent/30 bg-accent/10 px-2.5 py-1 text-[11px] font-bold uppercase text-accent">
+            <span className="scorebug-tag bg-rose-600/20 px-3 py-1 font-display text-xs font-extrabold uppercase tracking-wider text-rose-300">
               {game.clock.phase.replace('_', ' ')}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="hidden sm:flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1">
-              <KeyRound className="h-3 w-3 text-slate-500" />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="hidden items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 sm:flex">
+              <KeyRound className="h-3.5 w-3.5 text-slate-500" />
               <input
                 type="password"
                 placeholder="Code..."
@@ -222,14 +356,16 @@ export default function App() {
                     setCodeInput('');
                   }
                 }}
-                className="w-16 bg-transparent text-[11px] text-slate-200 placeholder:text-slate-600 focus:outline-none"
+                className="w-16 bg-transparent text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none"
               />
             </div>
+
             <button
               onClick={saveCurrentGame}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              title="Save game"
             >
-              <Save className="h-3.5 w-3.5 text-sky-400" /> Save
+              <Save className="h-3.5 w-3.5 text-sky-400" /> <span className="hidden sm:inline">Save</span>
             </button>
             <button
               onClick={() => {
@@ -241,43 +377,68 @@ export default function App() {
                 a.click();
                 URL.revokeObjectURL(url);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
               title="Export save to JSON file"
             >
-              Export
+              <Download className="h-3.5 w-3.5 text-slate-300" /> <span className="hidden sm:inline">Export</span>
             </button>
+
             <button
               onClick={toggleTheme}
-              className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
-              title="Toggle theme"
+              className="rounded-lg border border-slate-700 bg-slate-800/80 p-1.5 text-slate-300 hover:bg-slate-700"
+              title={theme === 'dark' ? 'Switch to Day Match (Cream)' : 'Switch to Broadcast Night'}
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
             <button
-              onClick={handleAnimatedSimToMatch}
-              disabled={Boolean(isSimmingDays)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-accent bg-accent-soft px-3 py-1.5 text-xs font-bold text-accent hover:bg-accent disabled:opacity-50"
+              onClick={() => setCbSafe((v) => !v)}
+              className={`hidden rounded-lg border p-1.5 sm:inline-flex ${
+                cbSafe
+                  ? 'border-sky-500/50 bg-sky-500/20 text-sky-300'
+                  : 'border-slate-700 bg-slate-800/80 text-slate-400 hover:text-white'
+              }`}
+              title="Toggle colour-blind-safe palette"
             >
-              <FastForward className="h-3.5 w-3.5 text-amber-400" /> Sim to Match
+              <Eye className="h-4 w-4" />
             </button>
             <button
-              onClick={handleAnimatedAdvanceDay}
-              disabled={Boolean(isSimmingDays)}
-              className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-bold shadow hover-lift disabled:opacity-50 disabled:shadow-none"
+              onClick={() => setReducedMotion((v) => !v)}
+              className={`hidden rounded-lg border p-1.5 sm:inline-flex ${
+                reducedMotion
+                  ? 'border-amber-500/50 bg-amber-500/20 text-amber-300'
+                  : 'border-slate-700 bg-slate-800/80 text-slate-400 hover:text-white'
+              }`}
+              title="Toggle reduced motion"
             >
-              <Play className="h-3.5 w-3.5 fill-current" /> Continue
+              <Sparkles className="h-4 w-4" />
+            </button>
+
+            <button
+              onClick={handleAnimatedSimToMatch}
+              disabled={Boolean(isSimmingDays || simProgress?.active)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-100 hover:bg-slate-700 disabled:opacity-50"
+            >
+              <FastForward className="h-3.5 w-3.5 text-amber-400" />
+              <span className="hidden sm:inline">Sim to Match</span>
+            </button>
+            <button
+              onClick={handleSmartContinue}
+              disabled={Boolean(isSimmingDays || simProgress?.active)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 font-display text-sm font-extrabold uppercase tracking-wider text-white shadow-md hover:bg-rose-500 disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" /> {continueLabel}
             </button>
           </div>
         </header>
 
-        {/* Mobile Nav */}
-        <div className="flex gap-1 overflow-x-auto border-b border-slate-800 bg-slate-900 px-3 py-2 lg:hidden">
-          {NAV_ITEMS.map((item) => (
+        {/* Mobile Section Scroller */}
+        <div className="flex gap-1.5 overflow-x-auto border-b border-slate-800/80 bg-[#0D1424] px-3 py-2 lg:hidden">
+          {FLAT_NAV.map((item) => (
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
-              className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                activeTab === item.id ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'
+              className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                activeTab === item.id ? 'bg-rose-600 text-white' : 'bg-slate-900 text-slate-300'
               }`}
             >
               {item.label}
@@ -286,32 +447,122 @@ export default function App() {
         </div>
 
         {/* Content */}
-        <main className="flex-1 p-5 animate-fade-in" key={activeTab}>
-          {activeTab === 'DASHBOARD' && <DashboardScreen />}
-          {activeTab === 'INBOX' && <InboxScreen />}
-          {activeTab === 'SQUAD' && <SquadScreen />}
-          {activeTab === 'TACTICS' && <TacticsTrainingScreen initialSubTab="TACTICS" />}
-          {activeTab === 'TRAINING' && <TacticsTrainingScreen initialSubTab="TRAINING" />}
-          {activeTab === 'MATCH_CENTER' && <MatchCenterScreen />}
-          {activeTab === 'AUCTION' && <AuctionScreen />}
-          {activeTab === 'SCOUTING' && <ScoutingTransfersScreen />}
-          {activeTab === 'FIXTURES' && <FixturesStandingsScreen />}
-          {activeTab === 'STATS' && <StatsAnalysisScreen />}
-          {activeTab === 'FINANCES' && <FinancesClubScreen initialSubTab="FINANCES" />}
-          {activeTab === 'CLUB' && <FinancesClubScreen initialSubTab="CLUB" />}
+        <main className="flex-1 p-4 pb-24 lg:p-5 lg:pb-6 animate-fade-in" key={activeTab}>
+          <Suspense fallback={<SkeletonCard />}>
+            {activeTab === 'DASHBOARD' && <DashboardScreen />}
+            {activeTab === 'INBOX' && <InboxScreen />}
+            {activeTab === 'SQUAD' && <SquadScreen />}
+            {activeTab === 'TACTICS' && <TacticsTrainingScreen initialSubTab="TACTICS" />}
+            {activeTab === 'TRAINING' && <TacticsTrainingScreen initialSubTab="TRAINING" />}
+            {activeTab === 'MATCH_CENTER' && <MatchCenterScreen />}
+            {activeTab === 'AUCTION' && <AuctionScreen />}
+            {activeTab === 'SCOUTING' && <ScoutingTransfersScreen />}
+            {activeTab === 'FIXTURES' && <FixturesStandingsScreen />}
+            {activeTab === 'STATS' && <StatsAnalysisScreen />}
+            {activeTab === 'FINANCES' && <FinancesClubScreen initialSubTab="FINANCES" />}
+            {activeTab === 'CLUB' && <FinancesClubScreen initialSubTab="CLUB" />}
+          </Suspense>
         </main>
       </div>
 
+      {/* Mobile Bottom Bar */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-800 bg-[#0D1424]/95 backdrop-blur lg:hidden">
+        {(
+          [
+            ['DASHBOARD', 'Desk', LayoutDashboard],
+            ['MATCH_CENTER', 'Match', Tv],
+            ['SQUAD', 'Squad', Users],
+            [game.auction.isActive ? 'AUCTION' : 'STATS', game.auction.isActive ? 'Auction' : 'Stats', game.auction.isActive ? Gavel : BarChart3],
+            ['FIXTURES', 'Table', Calendar],
+          ] as [NavTab, string, React.ComponentType<{ className?: string }>][]
+        ).map(([id, label, Icon]) => {
+          const active = activeTab === id;
+          return (
+            <button
+              key={id}
+              onClick={() => setActiveTab(id)}
+              className={`flex flex-col items-center justify-center gap-0.5 py-2 text-xs font-bold ${
+                active ? 'text-rose-400' : 'text-slate-400'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Ctrl+K Command Palette */}
+      {showCmdPalette && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/75 p-4 pt-20 backdrop-blur-sm"
+          onClick={() => setShowCmdPalette(false)}
+        >
+          <div
+            className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-700 bg-[#0D1424] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 border-b border-slate-800 px-4 py-3">
+              <Command className="h-4 w-4 text-rose-400" />
+              <input
+                autoFocus
+                type="text"
+                placeholder="Jump to screen or search any player..."
+                value={cmdQuery}
+                onChange={(e) => setCmdQuery(e.target.value)}
+                className="w-full bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none"
+              />
+            </div>
+            <div className="max-h-80 overflow-y-auto p-2 space-y-1">
+              {cmdResults.tabs.map((t) => {
+                const Icon = t.icon;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => {
+                      setActiveTab(t.id);
+                      setShowCmdPalette(false);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                  >
+                    <Icon className="h-4 w-4 text-rose-400" />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+              {cmdResults.players.length > 0 && (
+                <div className="pt-2">
+                  <div className="px-3 pb-1 text-[11px] font-bold uppercase text-slate-500">Players</div>
+                  {cmdResults.players.map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => {
+                        setSelectedPlayerId(p.id);
+                        setShowCmdPalette(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"
+                    >
+                      <span className="font-bold">{p.name}</span>
+                      <span className="text-slate-400">{p.contract.teamId ? game.teams[p.contract.teamId]?.shortName : 'Free Agent'}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Animated Day / Calendar Ticker Overlay */}
       {isSimmingDays && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm">
-          <div className="animate-boundary-pop flex flex-col items-center gap-3 rounded-2xl border border-accent/40 bg-slate-900 px-8 py-6 shadow-2xl shadow-accent">
-            <CalendarClock className="h-8 w-8 animate-spin text-accent" />
-            <div className="text-sm font-black tracking-wide text-white">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-rose-500/40 bg-[#0D1424] px-8 py-6 shadow-2xl">
+            <CalendarClock className="h-8 w-8 animate-spin text-rose-400" />
+            <div className="font-display text-lg font-extrabold uppercase tracking-wider text-white">
               {isSimmingDays === 'MATCH' ? 'Simulating to Next Match Day...' : 'Advancing Calendar Day...'}
             </div>
             <div className="h-1.5 w-48 overflow-hidden rounded-full bg-slate-800">
-              <div className="h-full w-full animate-pulse bg-accent animate-shimmer" />
+              <div className="h-full w-full animate-pulse bg-rose-500" />
             </div>
           </div>
         </div>
@@ -319,7 +570,7 @@ export default function App() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-accent/40 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-accent shadow-2xl shadow-accent">
+        <div className="fixed bottom-20 right-4 z-50 rounded-xl border border-rose-500/40 bg-[#0D1424] px-4 py-2.5 text-xs font-semibold text-rose-200 shadow-2xl lg:bottom-5">
           {toast}
         </div>
       )}

@@ -10,7 +10,7 @@ import {
   TrainingFocus,
 } from './types';
 import { SeededRNG } from './rng';
-import { getPlayerOverall, isBowlerOption } from './playerUtils';
+import { DIFFICULTY_MODIFIERS, getPlayerOverall, isBowlerOption, recomputePurse } from './playerUtils';
 import { MAX_OVERSEAS, MAX_SQUAD_SIZE } from './auctionEngine';
 import { getTradePlayerValue } from './scoutingEngine';
 import { gameEvents } from './eventBus';
@@ -217,7 +217,12 @@ export function evaluateTradeFairness(
   if (!validation.ok) return { ok: false, reason: validation.error!, fairness: 0, offeredVal: 0, requestedVal: 0 };
 
   const offeredVal = offeredIds.reduce((s, id) => s + getTradePlayerValue(state.players[id]!), 0);
-  const requestedVal = requestedIds.reduce((s, id) => s + getTradePlayerValue(state.players[id]!), 0);
+  const requestedVal = requestedIds.reduce((s, id) => {
+    const p = state.players[id];
+    if (!p) return s;
+    const baseVal = getTradePlayerValue(p);
+    return s + (p.availableForTrade ? baseVal * 0.9 : baseVal);
+  }, 0);
   const cappedCashVal = Math.min(cashCr * 10, requestedVal * CASH_VALUE_CAP);
   const totalOffered = offeredVal + cappedCashVal;
   const fairness = requestedVal > 0 ? totalOffered / requestedVal : 0;
@@ -245,7 +250,8 @@ export function evaluateTradeFairness(
     }
   }
 
-  if (fairness < FAIRNESS_MIN) {
+  const minFairness = Number((FAIRNESS_MIN * (DIFFICULTY_MODIFIERS[state.difficulty ?? 'NORMAL'].tradePremium / 1.05)).toFixed(3));
+  if (fairness < minFairness) {
     return {
       ok: false,
       reason: `${toTeam.shortName} rejected: the package is worth ${(fairness * 100).toFixed(0)}% of what is requested (too low).`,
@@ -295,8 +301,10 @@ export function executeTrade(
 
   fromTeam.finances.playerWagesCr = Number((fromTeam.finances.playerWagesCr - offeredSalary + requestedSalary).toFixed(2));
   toTeam.finances.playerWagesCr = Number((toTeam.finances.playerWagesCr - requestedSalary + offeredSalary).toFixed(2));
-  fromTeam.finances.purseRemainingCr = Number(validation.newFromPurse.toFixed(2));
-  toTeam.finances.purseRemainingCr = Number(validation.newToPurse.toFixed(2));
+  fromTeam.finances.purseAdjustmentCr = Number(((fromTeam.finances.purseAdjustmentCr ?? 0) - cashCr2).toFixed(2));
+  toTeam.finances.purseAdjustmentCr = Number(((toTeam.finances.purseAdjustmentCr ?? 0) + cashCr2).toFixed(2));
+  recomputePurse(fromTeam);
+  recomputePurse(toTeam);
 
   const strip = (team: Team, removed: string[]) => {
     const rm = new Set(removed);
