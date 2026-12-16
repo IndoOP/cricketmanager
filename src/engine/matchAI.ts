@@ -40,6 +40,13 @@ export function chooseBowlerForOver(
     throw new Error(`No eligible bowlers remaining under the ${maxOversPerBowler}-over cap for ${bowlingTeam.name}.`);
   }
 
+  // Respect explicit 20-over grid assignment if eligible
+  const plannedId = bowlingTeam.tactics.overPlan?.[over];
+  if (plannedId) {
+    const plannedBowler = pool.find((b) => b.player.id === plannedId);
+    if (plannedBowler) return plannedBowler;
+  }
+
   const ph = phaseOf(over, totalOvers);
   const plan = bowlingTeam.tactics.bowlingPlan;
   const oversRemainingInInnings = Math.max(1, totalOvers - over);

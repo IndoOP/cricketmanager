@@ -16,7 +16,8 @@ import { syncPlayerRatingsFromCareerStats } from './statsRatingEngine';
 import { getPhaseForDay, isTrainingDay, SEASON_SCHEDULE } from './clock';
 import { simulateMatch, venueMatchesPlayed } from './matchEngine';
 import { phaseOf } from './ballModel';
-import { applyPostMatchCondition, processDailyTeamCondition, processMonthlyDevelopment, processOffSeasonProgression } from './trainingEngine';
+import { applyPostMatchCondition, ensureGroomingState, processDailyTeamCondition, processMonthlyDevelopment, processOffSeasonProgression } from './trainingEngine';
+import { evaluatePlayerTags } from './tags';
 import { generateYouthIntake, processDailyScouting } from './scoutingEngine';
 import { fastForwardAuction, prepareRetentionPhase } from './auctionEngine';
 import { createEmptySeasonStats } from './playerUtils';
@@ -447,12 +448,18 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
   const awayTeam = state.teams[fixture.awayTeamId];
   if (homeTeam) {
     applyPostMatchCondition(homeTeam, state.players, result.winnerId === homeTeam.id, rng, result, state);
+    for (const pid of homeTeam.squadIds) {
+      if (state.players[pid]) evaluatePlayerTags(state.players[pid], state.clock.seasonNumber);
+    }
     const gate = Number((1.8 + homeTeam.facilities.stadium * 0.65 * (homeTeam.board.fanMood / 75)).toFixed(2));
     homeTeam.finances.ticketRevenueCr = Number((homeTeam.finances.ticketRevenueCr + gate).toFixed(2));
     homeTeam.finances.clubBalanceCr = Number((homeTeam.finances.clubBalanceCr + gate).toFixed(2));
   }
   if (awayTeam) {
     applyPostMatchCondition(awayTeam, state.players, result.winnerId === awayTeam.id, rng, result, state);
+    for (const pid of awayTeam.squadIds) {
+      if (state.players[pid]) evaluatePlayerTags(state.players[pid], state.clock.seasonNumber);
+    }
   }
 
   const userWon = result.winnerId === state.userTeamId;
@@ -805,12 +812,14 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
     }
   }
   for (const p of Object.values(state.players)) {
+    evaluatePlayerTags(p, state.clock.seasonNumber);
     if (p.seasonStats.matches > 0) {
       p.careerStats.seasons += 1;
       if (!p.seasonHistory) p.seasonHistory = [];
       p.seasonHistory.push({
         seasonNumber: state.clock.seasonNumber,
         teamId: p.contract.teamId,
+        ovrAtEnd: getPlayerOverall(p),
         matches: p.seasonStats.matches,
         runs: p.seasonStats.runs,
         balls: p.seasonStats.balls,
@@ -824,10 +833,20 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
             ? Number(((p.seasonStats.runs / p.seasonStats.balls) * 100).toFixed(1))
             : 0,
         mvpPoints: p.seasonStats.mvpPoints,
+        stats: structuredClone(p.seasonStats),
       });
-      if (p.seasonHistory.length > 15) p.seasonHistory = p.seasonHistory.slice(-15);
     }
   }
+
+  const playoffResults = state.fixtures
+    .filter((f) => f.played && f.result && f.stage !== 'LEAGUE')
+    .map((f) => ({
+      stage: f.stage,
+      homeTeamId: f.homeTeamId,
+      awayTeamId: f.awayTeamId,
+      winnerId: f.result!.winnerId ?? '',
+      summary: f.result!.marginText ?? '',
+    }));
 
   state.history.push({
     seasonNumber: state.clock.seasonNumber,
@@ -840,6 +859,8 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
     mvpPlayerId: mvp?.id ?? '',
     userFinishPosition: userPos,
     ...awards,
+    standings: sorted.map((r) => ({ ...r })),
+    playoffResults,
   });
 
   evaluateAchievements(state);
@@ -1011,8 +1032,8 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
 export function applyGroomingGrowth(state: GameState, _result: MatchResult, matchedPlayerIds: Set<string>): void {
   for (const pid of matchedPlayerIds) {
     const p = state.players[pid];
-    if (!p || !p.grooming) continue;
-    const g = p.grooming;
+    if (!p || p.isRetired) continue;
+    const g = ensureGroomingState(p);
     const cap = p.hidden.potential;
     const ovr = getPlayerOverall(p);
     g.potentialRealized = Math.min(100, Math.round((ovr / Math.max(1, cap)) * 100));
@@ -1022,14 +1043,16 @@ export function applyGroomingGrowth(state: GameState, _result: MatchResult, matc
 }
 
 /**
- * Off-season grooming step: updates grooming stage metadata
- * (PROSPECT -> DEVELOPING -> BREAKOUT -> STAR) without direct attribute mutations.
+ * Off-season grooming step: updates grooming stage metadata and career arc for all players.
  */
 export function offSeasonGrooming(state: GameState): void {
   const day = state.clock.day;
   for (const p of Object.values(state.players)) {
-    if (!p.grooming || p.grooming.stage === 'RELEASED' || p.grooming.stage === 'STAR') continue;
-    const g = p.grooming;
+    if (p.isRetired) continue;
+    const g = ensureGroomingState(p);
+    g.careerArc = p.age <= 24 ? 'RISING' : p.age <= 31 ? 'PEAK' : 'VETERAN';
+    g.isOnDomesticLoan = false; // players return from domestic loan before new season
+    if (g.stage === 'RELEASED' || g.stage === 'STAR') continue;
     const cap = p.hidden.potential;
     g.seasonsTracked++;
 

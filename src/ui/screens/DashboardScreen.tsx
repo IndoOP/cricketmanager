@@ -103,7 +103,51 @@ export const DashboardScreen: React.FC = () => {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 lg:space-y-5">
+      <div className="space-y-3 lg:hidden">
+        <Card>
+          <div className="mb-2 flex items-center justify-between gap-2"><ScorebugTag tone="crimson">Next fixture</ScorebugTag>{nextMatch && <span className="text-xs tabular-nums text-slate-400">Day {nextMatch.day} · Match #{nextMatch.matchNumber}</span>}</div>
+          {nextMatch && opponent && nextVenue ? <>
+            <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-[#070B14]/80 p-3">
+              <ClubCrest shortName={team.shortName} color={team.primaryColor} size="md" />
+              <span className="font-display text-sm font-bold text-slate-500">VS</span>
+              <ClubCrest shortName={opponent.shortName} color={opponent.primaryColor} size="md" />
+              <div className="min-w-0"><div className="truncate text-sm font-bold text-white">{opponent.name}</div><div className="truncate text-xs text-slate-400">{nextVenue.name}, {nextVenue.city}</div></div>
+            </div>
+            <button onClick={() => { setActiveMatchFixtureId(nextMatch.id); setActiveTab('MATCH_CENTER'); }} className="tap active:scale-[0.98] mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 font-display text-base font-extrabold uppercase tracking-wide text-white focus-visible:ring-2 focus-visible:ring-rose-200"><Tv className="h-5 w-5" />Continue</button>
+          </> : <><p className="text-sm text-slate-400">No upcoming fixture scheduled.</p><button onClick={() => setActiveTab('FIXTURES')} className="tap mt-2 w-full rounded-xl bg-rose-600 text-sm font-bold text-white">Continue</button></>}
+        </Card>
+
+        <Card>
+          <h2 className="mb-3 flex items-center gap-2 font-display text-base font-extrabold uppercase text-white"><TrendingUp className="h-4 w-4 text-sky-400" />Board confidence</h2>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl border border-sky-500/20 bg-sky-500/10 p-3"><div className="text-xs text-slate-400">Confidence</div><div className="font-display text-2xl font-black text-sky-300">{team.board.confidence}%</div></div>
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div className="text-xs text-slate-400">Fan mood</div><div className="font-display text-2xl font-black text-white">{team.board.fanMood}%</div></div>
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div className="text-xs text-slate-400">XI strength</div><div className="font-display text-2xl font-black text-rose-300">{strength.overall}</div></div>
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div className="text-xs text-slate-400">Purse</div><div className="truncate font-display text-lg font-black text-emerald-300">₹{team.finances.purseRemainingCr.toFixed(1)} Cr</div></div>
+          </div>
+        </Card>
+
+        <Card>
+          <h2 className="mb-3 flex items-center gap-2 font-display text-base font-extrabold uppercase text-white"><ShieldAlert className="h-4 w-4 text-amber-400" />Injuries & issues</h2>
+          <div className="mb-3 flex justify-between text-xs text-slate-300"><span>Fit <b className="text-emerald-300">{fitCount}/{squadPlayers.length}</b></span><span>Injured <b className="text-amber-300">{injuredPlayers.length}</b></span></div>
+          <ProgressBar value={fitCount} max={Math.max(1, squadPlayers.length)} tone="emerald" />
+          {injuredPlayers.length > 0 && <div className="mt-3 space-y-1">{injuredPlayers.slice(0, 4).map((player) => <button key={player.id} onClick={() => setSelectedPlayerId(player.id)} className="tap flex w-full items-center justify-between rounded-lg bg-slate-950/60 px-3 text-left text-xs text-white"><span>{player.name}</span><span className="text-amber-300">{player.injury?.daysRemaining}d</span></button>)}</div>}
+          {attentionQueue.length > 0 && <div className="mt-3 space-y-2">{attentionQueue.map((item) => <div key={item.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 text-xs"><div className="min-w-0"><div className="font-bold text-white">{item.title}</div><div className="truncate text-slate-400">{item.detail}</div></div><button onClick={item.onClick} className="tap shrink-0 rounded-lg bg-rose-600 px-2 font-bold text-white">{item.actionLabel}</button></div>)}</div>}
+          {injuredPlayers.length === 0 && attentionQueue.length === 0 && <p className="mt-3 text-xs text-slate-400">No current squad issues.</p>}
+        </Card>
+
+        <Card>
+          <div className="mb-3 flex items-center justify-between"><h2 className="font-display text-base font-extrabold uppercase text-white">Standings snapshot</h2><button onClick={() => setActiveTab('FIXTURES')} className="tap flex items-center gap-1 text-xs font-bold text-rose-300">Full table <ArrowRight className="h-3.5 w-3.5" /></button></div>
+          <div className="space-y-1.5">{sorted.slice(0, 4).map((row, index) => { const club = game.teams[row.teamId]; return <div key={row.teamId} className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs ${row.teamId === team.id ? 'border-rose-500/40 bg-rose-500/10' : 'border-slate-800 bg-slate-950/60'}`}><span className="flex items-center gap-2"><b className="text-slate-400">#{index + 1}</b><b className="text-white">{club?.shortName}</b><span className="text-slate-400">{row.won}W-{row.lost}L</span></span><b className="tabular-nums text-rose-300">{row.points} pts</b></div>; })}</div>
+        </Card>
+
+        <Card>
+          <div className="mb-3 flex items-center justify-between"><h2 className="flex items-center gap-2 font-display text-base font-extrabold uppercase text-white"><Bell className="h-4 w-4 text-rose-400" />Inbox preview</h2><button onClick={() => setActiveTab('INBOX')} className="tap text-xs font-bold text-rose-300">Open inbox</button></div>
+          {game.inbox.length ? <div className="space-y-1.5">{game.inbox.slice(-3).reverse().map((message) => <button key={message.id} onClick={() => setActiveTab('INBOX')} className="tap flex w-full items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 text-left"><span className="truncate text-xs font-semibold text-white">{message.title}</span><span className={`h-2.5 w-2.5 shrink-0 rounded-full ${message.isRead ? 'bg-slate-600' : 'bg-rose-400'}`} /></button>)}</div> : <p className="text-xs text-slate-400">Your inbox is clear.</p>}
+        </Card>
+      </div>
+      <div className="hidden space-y-5 lg:block">
       {/* Hero Manager's Desk Banner */}
       <HeroPanel
         eyebrow={`Manager's Desk • Season ${game.clock.seasonNumber}`}
@@ -441,6 +485,7 @@ export const DashboardScreen: React.FC = () => {
             </div>
           </Card>
         </div>
+      </div>
       </div>
     </div>
   );

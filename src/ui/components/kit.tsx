@@ -1,11 +1,14 @@
 import React from 'react';
+import { SkeletonLoader } from './SkeletonLoader';
+
+export { EmptyState } from './EmptyState';
 
 export const Card: React.FC<{
   children: React.ReactNode;
   className?: string;
 }> = ({ children, className = '' }) => (
   <div
-    className={`rounded-2xl border border-slate-800/80 bg-[#0D1424]/95 p-4 shadow-lg backdrop-blur-sm ${className}`}
+    className={`min-w-0 rounded-2xl border border-slate-800/80 bg-[#0D1424]/95 p-3 sm:p-4 shadow-lg backdrop-blur-sm ${className}`}
   >
     {children}
   </div>
@@ -46,7 +49,7 @@ export const HeroPanel: React.FC<{
   className?: string;
 }> = ({ eyebrow, title, subtitle, clubColor, rightSlot, children, className = '' }) => (
   <div
-    className={`hero-panel relative overflow-hidden rounded-2xl p-5 ${className}`}
+    className={`hero-panel relative min-w-0 overflow-hidden rounded-2xl p-3.5 sm:p-5 ${className}`}
     style={
       clubColor
         ? {
@@ -95,13 +98,13 @@ export const StatTile: React.FC<{
       ? 'text-emerald-400'
       : 'text-white';
   return (
-    <div className="rounded-2xl border border-slate-800/80 bg-[#0D1424]/95 p-4 shadow-md">
-      <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-        <span>{label}</span>
+    <div className="min-w-0 rounded-2xl border border-slate-800/80 bg-[#0D1424]/95 p-3 sm:p-4 shadow-md">
+      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-400">
+        <span className="truncate">{label}</span>
         {icon}
       </div>
-      <div className={`mt-1.5 font-display text-3xl font-extrabold tabular-nums ${valColor}`}>{value}</div>
-      {sub && <div className="mt-1 text-xs text-slate-400 tabular-nums">{sub}</div>}
+      <div className={`mt-1 font-display text-2xl sm:text-3xl font-extrabold tabular-nums ${valColor}`}>{value}</div>
+      {sub && <div className="mt-0.5 text-xs text-slate-400 tabular-nums">{sub}</div>}
     </div>
   );
 };
@@ -186,28 +189,8 @@ export const ProgressBar: React.FC<{
   );
 };
 
-export const EmptyState: React.FC<{
-  icon?: React.ReactNode;
-  title: string;
-  description: string;
-  action?: React.ReactNode;
-}> = ({ icon, title, description, action }) => (
-  <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800 bg-[#0D1424]/70 p-8 text-center">
-    {icon && <div className="mb-3 text-slate-500">{icon}</div>}
-    <h3 className="font-display text-lg font-bold uppercase tracking-wide text-white">{title}</h3>
-    <p className="mt-1 max-w-md text-xs text-slate-400">{description}</p>
-    {action && <div className="mt-4">{action}</div>}
-  </div>
-);
-
 export const SkeletonCard: React.FC = () => (
-  <div className="animate-pulse space-y-3 rounded-2xl border border-slate-800/80 bg-[#0D1424]/90 p-5">
-    <div className="h-5 w-1/3 rounded bg-slate-800" />
-    <div className="h-4 w-2/3 rounded bg-slate-800/70" />
-    <div className="grid grid-cols-3 gap-3 pt-2">
-      <div className="h-16 rounded-xl bg-slate-800/60" />
-      <div className="h-16 rounded-xl bg-slate-800/60" />
-      <div className="h-16 rounded-xl bg-slate-800/60" />
-    </div>
+  <div className="rounded-2xl border border-slate-800/80 bg-[#0D1424]/90 p-4">
+    <SkeletonLoader rows={4} />
   </div>
 );

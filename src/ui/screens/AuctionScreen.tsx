@@ -4,6 +4,8 @@ import { useGameStore } from '../../state/gameStore';
 import { formatRole, getBattingRating, getBowlingRating } from '../../engine/playerUtils';
 import { getKnownRatings } from '../../engine/scoutingEngine';
 import { getBidIncrement, RETENTION_SLABS_CR, UNCAPPED_RETENTION_CR } from '../../engine/auctionEngine';
+import { PlayerRow } from '../components/PlayerRow';
+import { TagChips } from '../components/TagChips';
 
 export const AuctionScreen: React.FC = () => {
   const {
@@ -128,7 +130,23 @@ export const AuctionScreen: React.FC = () => {
         : userTeam.finances.purseRemainingCr + releasedPurseCr;
 
     return (
-      <div className="space-y-4 animate-slide-up">
+      <div className="space-y-4 pb-[190px] animate-slide-up lg:pb-0">
+        <section className="space-y-3 lg:hidden">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
+            <h2 className="text-lg font-black text-white">Choose Retentions</h2>
+            <p className="mt-1 text-xs text-slate-400">Select up to {maxRetain} players to retain for the {auction.type.toLowerCase()} auction.</p>
+          </div>
+          {squad.map((player) => {
+            const kept = retainedIds.includes(player.id);
+            const cost = kept ? (retentionCostMap[player.id] ?? player.contract.salaryCr) : player.contract.salaryCr;
+            return <div key={player.id} className="relative rounded-xl">
+              <PlayerRow player={player} onClick={() => toggleRetention(player.id)} />
+              <span className={`pointer-events-none absolute right-16 top-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${kept ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>{kept ? 'Retained' : 'Released'}</span>
+              <span className="pointer-events-none absolute bottom-1 left-[60px] text-[10px] text-slate-500">{kept ? `Cost ₹${cost.toFixed(1)} Cr` : `Frees ₹${player.contract.salaryCr.toFixed(1)} Cr`}</span>
+            </div>;
+          })}
+        </section>
+        <div className="hidden lg:block">
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900 p-5">
           <div>
             <h2 className="text-lg font-black text-white">
@@ -179,6 +197,7 @@ export const AuctionScreen: React.FC = () => {
                   <div className="text-xs text-slate-400">
                     {formatRole(p.role)} • Age {p.age} {p.isOverseas ? '• OS' : ''} {p.isUncapped ? '• Uncapped' : ''}
                   </div>
+                  <TagChips tags={p.tags} max={2} compact />
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                     {kept ? (
                       <span className="rounded bg-slate-950/70 px-1.5 py-0.5 font-semibold text-sky-300">
@@ -206,6 +225,15 @@ export const AuctionScreen: React.FC = () => {
             );
           })}
         </div>
+        </div>
+        <div className="fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-30 border-t border-slate-700 bg-[#0D1424]/95 px-3 py-2 backdrop-blur lg:hidden">
+          <div className="mb-2 grid grid-cols-3 gap-2 text-center text-[10px]">
+            <div className="rounded-lg bg-slate-950 px-1 py-1 text-slate-400">Retained <b className="block text-white">₹{retainedPurseCr.toFixed(1)}Cr</b></div>
+            <div className="rounded-lg bg-slate-950 px-1 py-1 text-slate-400">Freed <b className="block text-amber-300">₹{releasedPurseCr.toFixed(1)}Cr</b></div>
+            <div className="rounded-lg bg-slate-950 px-1 py-1 text-slate-400">Projected <b className="block text-emerald-300">₹{projectedPurseCr.toFixed(1)}Cr</b></div>
+          </div>
+          <button onClick={confirmRetentions} className="tap active:scale-[0.98] w-full rounded-xl bg-emerald-500 text-sm font-black text-slate-950 focus-visible:ring-2 focus-visible:ring-emerald-200"><Check className="mr-1 inline h-4 w-4" />Confirm retentions ({retainedIds.length}/{maxRetain})</button>
+        </div>
       </div>
     );
   }
@@ -219,7 +247,7 @@ export const AuctionScreen: React.FC = () => {
       : Number((auction.currentBidCr + getBidIncrement(auction.currentBidCr)).toFixed(2));
 
   return (
-    <div className="space-y-5 animate-slide-up">
+    <div className="space-y-5 pb-28 animate-slide-up lg:pb-0">
       {/* Animated SOLD Gavel Overlay */}
       {soldBanner && (
         <div className="animate-gavel-slam flex items-center justify-between rounded-2xl border-2 border-amber-400 bg-gradient-to-r from-amber-500/20 via-slate-900 to-emerald-500/20 p-4 shadow-2xl">
@@ -319,16 +347,28 @@ export const AuctionScreen: React.FC = () => {
             </div>
 
             <div className="flex-1 overflow-y-auto p-4">
-              <table className="w-full text-left text-xs">
+              <div className="space-y-2 lg:hidden">
+                {[
+                  ...(auction.currentPlayerId ? [{ id: auction.currentPlayerId, status: 'CURRENT' as const }] : []),
+                  ...auction.playerQueue.map((id) => ({ id, status: 'UPCOMING' as const })),
+                  ...auction.soldLog.map((sold) => ({ id: sold.playerId, status: 'SOLD' as const, teamId: sold.teamId, priceCr: sold.priceCr })),
+                ].filter((item) => { const player = game.players[item.id]; if (!player) return false; if (lotSetFilter !== 'ALL' && player.auctionSet !== lotSetFilter) return false; if (lotSearch && !player.name.toLowerCase().includes(lotSearch.toLowerCase())) return false; return true; })
+                  .map((item, index) => { const player = game.players[item.id]; if (!player) return null; return <div key={`${item.status}_${item.id}_${index}`} className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                    <div className="flex items-start justify-between gap-2"><button onClick={() => setSelectedPlayerId(player.id)} className="min-w-0 truncate text-left text-sm font-bold text-white">{index + 1}. {player.name}</button><span className="text-xs font-black text-emerald-300">OVR {getKnownRatings(game, player.id).displayOvr}</span></div>
+                    <div className="mt-1 text-xs text-slate-400">{player.auctionSet} · {formatRole(player.role)} · {player.isOverseas ? 'OS' : 'IND'} · Base ₹{player.basePriceCr.toFixed(2)}Cr</div>
+                    <div className="mt-2 flex items-center justify-between gap-2 text-xs">{item.status === 'CURRENT' ? <span className="rounded bg-amber-500 px-2 py-1 font-black text-slate-950">ON BLOCK</span> : item.status === 'UPCOMING' ? <button onClick={() => { skipToAuctionPlayer(player.id); setShowAllLots(false); }} className="tap rounded-lg bg-emerald-500/20 px-3 font-bold text-emerald-300">Skip to here</button> : <span className="font-bold text-sky-300">Sold · {game.teams[item.teamId]?.shortName} · ₹{item.priceCr.toFixed(2)}Cr</span>}</div>
+                  </div>; })}
+              </div>
+              <div className="hidden mobile-table-card overflow-x-auto lg:block"><table className="w-full text-left text-xs">
                 <thead className="sticky top-0 border-b border-slate-800 bg-slate-900 text-slate-400">
                   <tr>
-                    <th className="px-2 py-2">#</th>
-                    <th className="px-2 py-2">Player</th>
-                    <th className="px-2 py-2">Set</th>
-                    <th className="px-2 py-2">Role</th>
-                    <th className="px-2 py-2 text-center">OVR</th>
-                    <th className="px-2 py-2 text-right">Base</th>
-                    <th className="px-2 py-2 text-right">Action / Status</th>
+                    <th className="px-2 py-2" data-label="#">#</th>
+                    <th className="px-2 py-2" data-label="Player">Player</th>
+                    <th className="px-2 py-2" data-label="Set">Set</th>
+                    <th className="px-2 py-2" data-label="Role">Role</th>
+                    <th className="px-2 py-2 text-center" data-label="OVR">OVR</th>
+                    <th className="px-2 py-2 text-right" data-label="Base">Base</th>
+                    <th className="px-2 py-2 text-right" data-label="Action / Status">Action / Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
@@ -349,28 +389,28 @@ export const AuctionScreen: React.FC = () => {
                       if (lotSearch && !p.name.toLowerCase().includes(lotSearch.toLowerCase())) return false;
                       return true;
                     })
-                    .map((item, idx) => {
-                      const p = game.players[item.id];
-                      if (!p) return null;
-                      return (
-                        <tr key={`${item.status}_${item.id}_${idx}`} className={item.status === 'CURRENT' ? 'bg-amber-500/10' : 'hover:bg-slate-800/40'}>
-                          <td className="px-2 py-2 text-slate-500">{idx + 1}</td>
-                          <td className="px-2 py-2">
-                            <button
-                              onClick={() => setSelectedPlayerId(p.id)}
-                              className="font-bold text-white hover:text-emerald-400"
-                            >
-                              {p.name}
-                            </button>
-                            <span className="ml-1.5 text-[10px] text-slate-400">
-                              {p.isOverseas ? `OS (${p.nationality})` : 'IND'} • {p.age}y
-                            </span>
-                          </td>
-                          <td className="px-2 py-2 text-[10px] font-semibold text-amber-300">{p.auctionSet}</td>
-                          <td className="px-2 py-2 text-slate-300">{formatRole(p.role)}</td>
-                          <td className="px-2 py-2 text-center font-bold text-emerald-400">{getKnownRatings(game, p.id).displayOvr}</td>
-                          <td className="px-2 py-2 text-right text-slate-300">₹{p.basePriceCr.toFixed(2)} Cr</td>
-                          <td className="px-2 py-2 text-right">
+                      .map((item, idx) => {
+                        const p = game.players[item.id];
+                        if (!p) return null;
+                        return (
+                          <tr key={`${item.status}_${item.id}_${idx}`} className={item.status === 'CURRENT' ? 'bg-amber-500/10' : 'hover:bg-slate-800/40'}>
+                            <td className="px-2 py-2 text-slate-500" data-label="#">{idx + 1}</td>
+                            <td className="px-2 py-2" data-label="Player">
+                              <button
+                                onClick={() => setSelectedPlayerId(p.id)}
+                                className="font-bold text-white hover:text-emerald-400"
+                              >
+                                {p.name}
+                              </button>
+                              <span className="ml-1.5 text-[10px] text-slate-400">
+                                {p.isOverseas ? `OS (${p.nationality})` : 'IND'} • {p.age}y
+                              </span>
+                            </td>
+                            <td className="px-2 py-2 text-[10px] font-semibold text-amber-300" data-label="Set">{p.auctionSet}</td>
+                            <td className="px-2 py-2 text-slate-300" data-label="Role">{formatRole(p.role)}</td>
+                            <td className="px-2 py-2 text-center font-bold text-emerald-400" data-label="OVR">{getKnownRatings(game, p.id).displayOvr}</td>
+                            <td className="px-2 py-2 text-right text-slate-300" data-label="Base">₹{p.basePriceCr.toFixed(2)} Cr</td>
+                            <td className="px-2 py-2 text-right" data-label="Action / Status">
                             {item.status === 'CURRENT' && (
                               <span className="rounded bg-amber-500 px-2 py-0.5 text-[10px] font-black text-slate-950">
                                 ON BLOCK
@@ -397,14 +437,45 @@ export const AuctionScreen: React.FC = () => {
                       );
                     })}
                 </tbody>
-              </table>
+              </table></div>
             </div>
           </div>
         </div>
       )}
 
+      {currentPlayer && <div className="space-y-3 lg:hidden">
+        <section className="rounded-2xl border border-amber-500/40 bg-gradient-to-br from-slate-900 to-slate-950 p-4 shadow-xl">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <span className="rounded-md bg-amber-500/20 px-2 py-1 text-[11px] font-bold uppercase text-amber-300">{currentPlayer.auctionSet}</span>
+              <button onClick={() => setSelectedPlayerId(currentPlayer.id)} className="mt-2 block truncate text-left text-xl font-black text-white">{currentPlayer.name}</button>
+              <p className="text-xs text-slate-400">{formatRole(currentPlayer.role)} · Age {currentPlayer.age} · {currentPlayer.nationality}</p>
+            </div>
+            <div className="shrink-0 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-center"><div className="text-[10px] font-bold text-emerald-300">OVR</div><div className="text-2xl font-black text-emerald-300">{getKnownRatings(game, currentPlayer.id).displayOvr}</div></div>
+          </div>
+          {(() => { const known = getKnownRatings(game, currentPlayer.id); return <div className="mt-3 flex gap-2 text-xs font-bold"><span className="rounded-lg bg-sky-500/10 px-3 py-2 text-sky-300">BAT {known.exact ? getBattingRating(currentPlayer) : `${known.batMin}-${known.batMax}`}</span><span className="rounded-lg bg-amber-500/10 px-3 py-2 text-amber-300">BOWL {known.exact ? getBowlingRating(currentPlayer) : `${known.bowlMin}-${known.bowlMax}`}</span><span className="ml-auto rounded-lg bg-slate-800 px-3 py-2 text-slate-200">Base ₹{currentPlayer.basePriceCr.toFixed(2)}Cr</span></div>; })()}
+          <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-800"><div className="h-full bg-amber-400 transition-all duration-300" style={{ width: `${Math.min(100, (auction.timerSeconds / 10) * 100)}%` }} /></div>
+          <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+            <div className="text-xs text-slate-400">Current bid</div><div className="font-display text-3xl font-black tabular-nums text-amber-400">₹{auction.currentBidCr.toFixed(2)} Cr</div>
+            <div className="mt-1 flex items-center gap-2 text-xs text-slate-400">Leading team: {highestTeam ? <><span className="rounded px-2 py-0.5 font-black text-white" style={{ backgroundColor: highestTeam.primaryColor }}>{highestTeam.shortName}</span><span className="truncate">{highestTeam.name}</span></> : <span className="text-slate-300">No bids yet</span>}</div>
+          </div>
+        </section>
+        <details className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
+          <summary className="tap flex cursor-pointer items-center font-bold text-slate-200">Bid history ({auction.bidHistory.length})</summary>
+          <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto">{auction.bidHistory.slice().reverse().map((bid, index) => { const team = game.teams[bid.teamId]; return <div key={`${bid.teamId}-${bid.amountCr}-${index}`} className="flex items-center justify-between rounded-lg bg-slate-950 px-3 py-2 text-xs"><span className="font-semibold text-white">{team?.shortName ?? bid.teamId}</span><span className="font-bold tabular-nums text-amber-300">₹{bid.amountCr.toFixed(2)} Cr</span></div>; })}{!auction.bidHistory.length && <p className="py-2 text-xs text-slate-500">No bids yet.</p>}</div>
+        </details>
+        <details className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
+          <summary className="tap flex cursor-pointer items-center font-bold text-slate-200">Team purses</summary>
+          <div className="mt-2 grid gap-1.5">{Object.values(game.teams).map((team) => <div key={team.id} className="flex items-center justify-between rounded-lg bg-slate-950 px-3 py-2 text-xs"><span className="flex items-center gap-2 font-bold text-white"><i className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: team.primaryColor }} />{team.shortName}</span><span className="tabular-nums text-slate-300">₹{team.finances.purseRemainingCr.toFixed(1)} Cr</span></div>)}</div>
+        </details>
+        <div className="fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-30 grid h-16 grid-cols-[1fr_0.55fr] gap-2 border-t border-slate-700 bg-[#0D1424]/95 px-3 py-2 backdrop-blur lg:hidden">
+          <button onClick={placeUserBid} disabled={auction.highestBidderTeamId === userTeam.id} className="tap active:scale-[0.98] flex items-center justify-center gap-2 rounded-xl bg-rose-600 text-base font-black tabular-nums text-white disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-rose-200"><Hand className="h-5 w-5" />Bid ₹{nextBid.toFixed(2)}</button>
+          <button onClick={passUserLot} className="tap active:scale-[0.98] rounded-xl border border-slate-700 bg-slate-800 text-sm font-bold text-slate-200 focus-visible:ring-2 focus-visible:ring-slate-300">Pass</button>
+        </div>
+      </div>}
+
       {currentPlayer && (
-        <div className="grid gap-5 lg:grid-cols-3">
+        <div className="hidden gap-5 lg:grid lg:grid-cols-3">
           {/* Active Lot Card */}
           <div className="rounded-2xl border border-amber-500/30 bg-gradient-to-br from-slate-900 to-slate-950 p-5 shadow-xl lg:col-span-2">
             <div className="flex items-start justify-between">

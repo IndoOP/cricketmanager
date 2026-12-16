@@ -2,13 +2,30 @@ import React, { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, BarChart3, Search } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
 import { Player, PlayerRole, PlayerSeasonStats } from '../../engine/types';
-import { formatRole, getBattingRating, getBowlingRating, getPlayerOverall } from '../../engine/playerUtils';
+import { createEmptySeasonStats, formatRole, getBattingRating, getBowlingRating, getPlayerOverall } from '../../engine/playerUtils';
 import { getKnownRatings } from '../../engine/scoutingEngine';
+import { PlayerRow } from '../components/PlayerRow';
+import { ChipBar } from '../components/ChipBar';
 
 type ScopeFilter = 'MY_TEAM' | 'LEAGUE_TEAMS' | 'SPECIFIC_TEAM' | 'UNSOLD' | 'ALL';
 type StatCategory = 'BATTING' | 'BOWLING' | 'FIELDING';
-type StatHorizon = 'CAREER' | 'SEASON';
+type StatHorizon = 'CAREER' | 'CURRENT' | number;
 type NatFilter = 'ALL' | 'INDIAN' | 'OVERSEAS';
+
+function getPlayerStatsForHorizon(p: Player, horizon: StatHorizon): PlayerSeasonStats {
+  if (horizon === 'CAREER') return p.careerStats;
+  if (horizon === 'CURRENT') return p.seasonStats;
+  const entry = p.seasonHistory?.find((sh) => sh.seasonNumber === horizon);
+  if (!entry) return createEmptySeasonStats();
+  if (entry.stats) return entry.stats;
+  const base = createEmptySeasonStats();
+  base.matches = entry.matches;
+  base.runs = entry.runs;
+  base.balls = entry.balls;
+  base.wickets = entry.wickets;
+  base.mvpPoints = entry.mvpPoints;
+  return base;
+}
 
 type SortKey =
   | 'name'
@@ -61,7 +78,7 @@ export const StatsAnalysisScreen: React.FC = () => {
   const [scope, setScope] = useState<ScopeFilter>('MY_TEAM');
   const [specificTeamId, setSpecificTeamId] = useState<string>('');
   const [category, setCategory] = useState<StatCategory>('BATTING');
-  const [horizon, setHorizon] = useState<StatHorizon>('CAREER');
+  const [horizon, setHorizon] = useState<StatHorizon>('CURRENT');
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<PlayerRole | 'ALL'>('ALL');
   const [natFilter, setNatFilter] = useState<NatFilter>('ALL');
@@ -74,6 +91,20 @@ export const StatsAnalysisScreen: React.FC = () => {
 
   const teamsList = Object.values(game.teams).sort((a, b) => a.shortName.localeCompare(b.shortName));
   const activeSpecificTeamId = specificTeamId || teamsList[0]?.id || game.userTeamId;
+
+  const currentSeasonHasMatches = useMemo(
+    () => Object.values(game.players).some((p) => p.seasonStats.matches > 0),
+    [game.players]
+  );
+  const completedSeasons = useMemo(
+    () => (game.history ?? []).map((h) => h.seasonNumber).sort((a, b) => a - b),
+    [game.history]
+  );
+  const fallbackSeason =
+    horizon === 'CURRENT' && !currentSeasonHasMatches && completedSeasons.length > 0
+      ? completedSeasons[completedSeasons.length - 1]
+      : null;
+  const effectiveHorizon: StatHorizon = fallbackSeason ?? horizon;
 
   const handleCategoryChange = (next: StatCategory) => {
     setCategory(next);
@@ -109,14 +140,14 @@ export const StatsAnalysisScreen: React.FC = () => {
       if (natFilter === 'INDIAN' && p.isOverseas) return false;
       if (natFilter === 'OVERSEAS' && !p.isOverseas) return false;
 
-      const st = horizon === 'CAREER' ? p.careerStats : p.seasonStats;
+      const st = getPlayerStatsForHorizon(p, effectiveHorizon);
       if (category === 'BATTING' && st.innings < minInns) return false;
       if (category === 'BOWLING' && st.ballsBowled / 6 < minOvers) return false;
       return true;
     });
 
     const getVal = (p: Player): number | string => {
-      const st = horizon === 'CAREER' ? p.careerStats : p.seasonStats;
+      const st = getPlayerStatsForHorizon(p, effectiveHorizon);
       switch (sortKey) {
         case 'name':
           return p.name;
@@ -183,7 +214,7 @@ export const StatsAnalysisScreen: React.FC = () => {
     search,
     roleFilter,
     natFilter,
-    horizon,
+    effectiveHorizon,
     category,
     minInns,
     minOvers,
@@ -198,7 +229,7 @@ export const StatsAnalysisScreen: React.FC = () => {
   }) => (
     <th
       onClick={() => handleSort(k)}
-      className={`cursor-pointer select-none px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 hover:text-white ${
+      className={`cursor-pointer select-none px-3 py-2.5 text-xs lg:text-[11px] font-bold uppercase tracking-wider text-slate-400 hover:text-white ${
         align === 'left' ? 'text-left' : 'text-right'
       }`}
     >
@@ -231,19 +262,30 @@ export const StatsAnalysisScreen: React.FC = () => {
             </div>
           </div>
 
-          {/* Season vs Career toggle */}
-          <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
-            {(['CAREER', 'SEASON'] as StatHorizon[]).map((h) => (
-              <button
-                key={h}
-                onClick={() => setHorizon(h)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                  horizon === h ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {h === 'CAREER' ? 'Career Stats' : `Season ${game.clock.seasonNumber}`}
-              </button>
-            ))}
+          {/* Season / Career selector */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              aria-label="Select season"
+              value={String(horizon)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setHorizon(v === 'CURRENT' || v === 'CAREER' ? v : Number(v));
+              }}
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-bold text-slate-200"
+            >
+              <option value="CURRENT">Current (S{game.clock.seasonNumber})</option>
+              {completedSeasons.map((sn) => (
+                <option key={sn} value={String(sn)}>
+                  Season {sn}
+                </option>
+              ))}
+              <option value="CAREER">Career Totals</option>
+            </select>
+            {fallbackSeason !== null && (
+              <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300">
+                Showing Season {fallbackSeason} (no matches in S{game.clock.seasonNumber} yet)
+              </span>
+            )}
           </div>
         </div>
 
@@ -261,7 +303,7 @@ export const StatsAnalysisScreen: React.FC = () => {
             <button
               key={id}
               onClick={() => setScope(id)}
-              className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+              className={`min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 active:scale-[0.98] rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
                 scope === id
                   ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
                   : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
@@ -275,7 +317,7 @@ export const StatsAnalysisScreen: React.FC = () => {
             <select
               value={activeSpecificTeamId}
               onChange={(e) => setSpecificTeamId(e.target.value)}
-              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white"
+              className="min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white"
             >
               {teamsList.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -287,13 +329,13 @@ export const StatsAnalysisScreen: React.FC = () => {
         </div>
 
         {/* Category & Filters Row */}
-        <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-6">
-          <div className="flex gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1 md:col-span-2">
+        <div className="mt-3 grid grid-cols-1 gap-2.5 lg:grid-cols-6">
+          <div className="flex gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1 lg:col-span-2">
             {(['BATTING', 'BOWLING', 'FIELDING'] as StatCategory[]).map((cat) => (
               <button
                 key={cat}
                 onClick={() => handleCategoryChange(cat)}
-                className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
+                className={`min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 active:scale-[0.98] flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
                   category === cat ? 'bg-sky-500 text-slate-950' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -309,14 +351,14 @@ export const StatsAnalysisScreen: React.FC = () => {
               placeholder="Search player..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500"
+              className="min-h-11 lg:min-h-0 w-full rounded-xl border border-slate-800 bg-slate-950 py-2 lg:py-1.5 pl-8 pr-3 text-sm lg:text-xs text-white placeholder:text-slate-500"
             />
           </div>
 
           <select
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value as PlayerRole | 'ALL')}
-            className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            className="min-h-11 lg:min-h-0 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 lg:py-1.5 text-sm lg:text-xs text-white"
           >
             <option value="ALL">All Roles</option>
             <option value="OPENER">Opener</option>
@@ -333,7 +375,7 @@ export const StatsAnalysisScreen: React.FC = () => {
           <select
             value={natFilter}
             onChange={(e) => setNatFilter(e.target.value as NatFilter)}
-            className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            className="min-h-11 lg:min-h-0 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 lg:py-1.5 text-sm lg:text-xs text-white"
           >
             <option value="ALL">All Nationalities</option>
             <option value="INDIAN">Indian Only</option>
@@ -344,7 +386,7 @@ export const StatsAnalysisScreen: React.FC = () => {
             <select
               value={minInns}
               onChange={(e) => setMinInns(Number(e.target.value))}
-              className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+              className="min-h-11 lg:min-h-0 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 lg:py-1.5 text-sm lg:text-xs text-white"
             >
               <option value={0}>Min Inns: Any</option>
               <option value={3}>Min 3 Inns</option>
@@ -356,7 +398,7 @@ export const StatsAnalysisScreen: React.FC = () => {
             <select
               value={minOvers}
               onChange={(e) => setMinOvers(Number(e.target.value))}
-              className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+              className="min-h-11 lg:min-h-0 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 lg:py-1.5 text-sm lg:text-xs text-white"
             >
               <option value={0}>Min Overs: Any</option>
               <option value={5}>Min 5 Overs</option>
@@ -374,17 +416,17 @@ export const StatsAnalysisScreen: React.FC = () => {
 
       {/* Data Table */}
       <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5 text-xs text-slate-400">
+        <div className="hidden items-center justify-between border-b border-slate-800 px-4 py-2.5 text-xs text-slate-400 lg:flex">
           <span>Showing {rows.length} players (click any column header to sort, or click a player for full profile)</span>
         </div>
-        <div className="overflow-x-auto">
+        <div className="hidden overflow-x-auto lg:block">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-800 bg-slate-950/60">
               <tr>
-                <th className="px-3 py-2.5 text-[11px] font-bold text-slate-500">#</th>
+                <th className="px-3 py-2.5 text-xs lg:text-[11px] font-bold text-slate-500">#</th>
                 <SortHeader label="Player" k="name" align="left" />
-                <th className="px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">Team</th>
-                <th className="px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">Role</th>
+                <th className="px-3 py-2.5 text-xs lg:text-[11px] font-bold uppercase tracking-wider text-slate-400">Team</th>
+                <th className="px-3 py-2.5 text-xs lg:text-[11px] font-bold uppercase tracking-wider text-slate-400">Role</th>
                 <SortHeader label="OVR" k="ovr" />
                 <SortHeader label="Mat" k="matches" />
                 {category === 'BATTING' && (
@@ -410,7 +452,7 @@ export const StatsAnalysisScreen: React.FC = () => {
                     <SortHeader label="Avg" k="bowlAvg" />
                     <SortHeader label="SR" k="bowlSR" />
                     <SortHeader label="4W/5W" k="hauls" />
-                    <th className="px-3 py-2.5 text-right text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    <th className="px-3 py-2.5 text-right text-xs lg:text-[11px] font-bold uppercase tracking-wider text-slate-400">
                       Best
                     </th>
                   </>
@@ -426,7 +468,7 @@ export const StatsAnalysisScreen: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-800/60">
               {rows.slice(0, 150).map((p, idx) => {
-                const st = horizon === 'CAREER' ? p.careerStats : p.seasonStats;
+                const st = getPlayerStatsForHorizon(p, effectiveHorizon);
                 const team = p.contract.teamId ? game.teams[p.contract.teamId] : null;
                 const batAvg = getBattingAvg(st);
                 const batSR = getBattingSR(st);
@@ -444,24 +486,24 @@ export const StatsAnalysisScreen: React.FC = () => {
                     <td className="px-3 py-2 font-bold text-white">
                       {p.name}
                       {p.isOverseas && (
-                        <span className="ml-1.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-semibold text-amber-300">
+                        <span className="ml-1.5 rounded bg-amber-500/15 px-1 py-0.5 text-xs lg:text-[10px] font-semibold text-amber-300">
                           OS
                         </span>
                       )}
                     </td>
                     <td className="px-3 py-2">
                       {team ? (
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-200">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs lg:text-[10px] font-bold text-slate-200">
                           {team.shortName}
                         </span>
                       ) : (
-                        <span className="text-[11px] text-slate-500">Unsold</span>
+                        <span className="text-xs lg:text-[11px] text-slate-500">Unsold</span>
                       )}
                     </td>
                     <td className="px-3 py-2 text-slate-400">{formatRole(p.role)}</td>
                     <td className="px-3 py-2 text-right font-bold text-emerald-400">
                       {getKnownRatings(game, p.id).displayOvr}
-                      <span className="ml-1 text-[10px] font-normal text-slate-500">
+                      <span className="ml-1 text-xs lg:text-[10px] font-normal text-slate-500">
                         ({category === 'BOWLING' ? getBowlingRating(p) : getBattingRating(p)})
                       </span>
                     </td>
@@ -524,6 +566,33 @@ export const StatsAnalysisScreen: React.FC = () => {
               )}
             </tbody>
           </table>
+        </div>
+        <div className="space-y-2 p-3 lg:hidden">
+          <div className="text-xs text-slate-400">Showing {rows.length} players</div>
+          <ChipBar label="Sort stats" value={sortKey} onChange={(key) => handleSort(key as SortKey)} options={[
+            ...(category === 'BATTING' ? [{ label: 'Runs', value: 'runs' }, { label: 'Average', value: 'batAvg' }, { label: 'Strike rate', value: 'strikeRate' }] : category === 'BOWLING' ? [{ label: 'Wickets', value: 'wickets' }, { label: 'Economy', value: 'economy' }, { label: 'Average', value: 'bowlAvg' }] : [{ label: 'Catches', value: 'catches' }, { label: 'Stumpings', value: 'stumpings' }, { label: 'Run outs', value: 'runOuts' }]),
+            { label: 'OVR', value: 'ovr' }, { label: 'Matches', value: 'matches' },
+          ]} />
+          {rows.slice(0, 150).map((player) => {
+            const stats = getPlayerStatsForHorizon(player, effectiveHorizon);
+            const team = player.contract.teamId ? game.teams[player.contract.teamId] : null;
+            const battingAverage = getBattingAvg(stats);
+            const battingStrikeRate = getBattingSR(stats);
+            const bowlingEconomy = getBowlingEcon(stats);
+            const bowlingAverage = getBowlingAvg(stats);
+            const bowlingStrikeRate = getBowlingSR(stats);
+            return <div key={player.id} className="rounded-xl border border-slate-800 bg-slate-950/50 p-2">
+              <PlayerRow player={player} onClick={() => setSelectedPlayerId(player.id)} />
+              <div className="mt-1 flex items-center justify-between px-2 text-xs text-slate-400"><span>{team?.shortName ?? 'Unsold'} · {formatRole(player.role)}</span><span>{stats.matches} matches</span></div>
+              <details className="mt-1 rounded-lg bg-slate-900/70 px-3">
+                <summary className="min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 cursor-pointer text-xs font-bold text-sky-300">View {category.toLowerCase()} stats</summary>
+                {category === 'BATTING' && <div className="grid grid-cols-2 gap-2 border-t border-slate-800 py-2 text-xs text-slate-300"><span>Innings <b>{stats.innings}</b></span><span>Runs <b>{stats.runs}</b></span><span>High score <b>{stats.highScore}</b></span><span>Average <b>{battingAverage.toFixed(1)}</b></span><span>Strike rate <b>{battingStrikeRate.toFixed(1)}</b></span><span>50s / 100s <b>{stats.fifties} / {stats.hundreds}</b></span><span>Fours <b>{stats.fours}</b></span><span>Sixes <b>{stats.sixes}</b></span></div>}
+                {category === 'BOWLING' && <div className="grid grid-cols-2 gap-2 border-t border-slate-800 py-2 text-xs text-slate-300"><span>Innings <b>{stats.bowlingInnings ?? 0}</b></span><span>Overs <b>{stats.oversBowled.toFixed(1)}</b></span><span>Wickets <b>{stats.wickets}</b></span><span>Runs <b>{stats.runsConceded}</b></span><span>Economy <b>{stats.ballsBowled ? bowlingEconomy.toFixed(2) : '-'}</b></span><span>Average <b>{stats.wickets ? bowlingAverage.toFixed(1) : '-'}</b></span><span>Strike rate <b>{stats.wickets ? bowlingStrikeRate.toFixed(1) : '-'}</b></span><span>Best <b>{stats.bestBowlingWickets ? `${stats.bestBowlingWickets}/${stats.bestBowlingRuns}` : '-'}</b></span></div>}
+                {category === 'FIELDING' && <div className="grid grid-cols-3 gap-2 border-t border-slate-800 py-2 text-xs text-slate-300"><span>Catches <b>{stats.catches}</b></span><span>Stumpings <b>{stats.stumpings}</b></span><span>Run outs <b>{stats.runOuts}</b></span></div>}
+              </details>
+            </div>;
+          })}
+          {rows.length === 0 && <p className="py-8 text-center text-sm text-slate-400">No players match the current filters.</p>}
         </div>
       </div>
     </div>

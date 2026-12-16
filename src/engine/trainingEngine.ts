@@ -1,9 +1,10 @@
-import { GameState, MatchResult, Player, PlayerTrainingPlan, Team, TrainingFocus } from './types';
+import { DevelopmentPath, GameState, GroomingState, MatchResult, Player, PlayerTrainingPlan, TagId, Team, TrainingFocus } from './types';
 import { SeededRNG } from './rng';
 import { getPlayerOverall, isBowlerOption, isSpinStyle, recomputePurse } from './playerUtils';
 import { gameEvents } from './eventBus';
 import { addModifier, getPlayerAttr } from './ratingLayers';
 import { isHallOfFameEligible } from './legacyEngine';
+import { evaluatePlayerTags } from './tags';
 
 export const DEVELOPMENT_CONFIG = {
   seasonCap: 3,
@@ -47,6 +48,9 @@ function getRelevantCoachRating(
     case 'BATTING_PACE':
     case 'BATTING_SPIN':
     case 'POWER_HITTING':
+    case 'POWERPLAY_BATTING':
+    case 'DEATH_BATTING':
+    case 'SPIN_HITTING':
       return bat;
     case 'BOWLING_ACCURACY':
     case 'BOWLING_PACE_SEAM':
@@ -76,6 +80,15 @@ function pickWeightedDevAttribute(player: Player, focus: TrainingFocus, rng: See
       break;
     case 'POWER_HITTING':
       pool = ['batting.power', 'batting.timing', 'batting.vsPace'];
+      break;
+    case 'POWERPLAY_BATTING':
+      pool = ['batting.power', 'batting.timing', 'batting.vsPace'];
+      break;
+    case 'DEATH_BATTING':
+      pool = ['batting.power', 'mental.composure', 'batting.running'];
+      break;
+    case 'SPIN_HITTING':
+      pool = ['batting.vsSpin', 'batting.power', 'batting.timing'];
       break;
     case 'BOWLING_ACCURACY':
       pool = isBowler ? ['bowling.accuracy', 'bowling.variations', 'bowling.deathSkill'] : ['batting.timing', 'fielding.ground'];
@@ -118,6 +131,13 @@ function pickWeightedDevAttribute(player: Player, focus: TrainingFocus, rng: See
       }
       break;
   }
+  const path = player.grooming?.developmentPath;
+  if (path === 'POWER_HITTER') pool = [...pool, 'batting.power', 'batting.vsPace'];
+  else if (path === 'ANCHOR') pool = [...pool, 'batting.temperament', 'batting.timing'];
+  else if (path === 'DEATH_SPECIALIST') pool = [...pool, isBowler ? 'bowling.deathSkill' : 'batting.power', 'mental.composure'];
+  else if (path === 'SPIN_HITTER') pool = [...pool, 'batting.vsSpin', 'batting.power'];
+  else if (path === 'PP_ENFORCER') pool = [...pool, isBowler ? 'bowling.swing' : 'batting.power', 'batting.timing'];
+
   const eligible = pool.filter((k) => getPlayerAttr(player, k) < DEVELOPMENT_CONFIG.attrTrainingCap);
   if (eligible.length === 0) return null;
   return rng.pick(eligible);
@@ -324,23 +344,131 @@ export function processDailyTeamCondition(state: GameState, rng: SeededRNG): str
   return improvedIds;
 }
 
+export function ensureGroomingState(player: Player): GroomingState {
+  if (!player.grooming) {
+    const ovr = getPlayerOverall(player);
+    player.grooming = {
+      stage: player.isUncapped
+        ? (player.careerStats.matches > 20 ? 'DEVELOPING' : 'PROSPECT')
+        : ovr >= 84
+        ? 'STAR'
+        : 'BREAKOUT',
+      careerArc: player.age <= 24 ? 'RISING' : player.age <= 31 ? 'PEAK' : 'VETERAN',
+      developmentPath: 'NONE',
+      mentorId: null,
+      isOnDomesticLoan: false,
+      seasonsTracked: 0,
+      ballsFaced: 0,
+      ballsBowled: 0,
+      matchesPlayed: 0,
+      paceBallsFaced: 0,
+      spinBallsFaced: 0,
+      ppBallsBowled: 0,
+      midBallsBowled: 0,
+      deathBallsBowled: 0,
+      clutchBalls: 0,
+      potentialRealized: Math.min(100, Math.round((ovr / Math.max(1, player.hidden.potential)) * 100)),
+      lastGrowthDay: 0,
+      growthHistory: [],
+      trainingFocusHistory: [],
+      ceilingReached: ovr >= player.hidden.potential,
+    };
+  } else if (!player.grooming.careerArc) {
+    player.grooming.careerArc = player.age <= 24 ? 'RISING' : player.age <= 31 ? 'PEAK' : 'VETERAN';
+  }
+  return player.grooming;
+}
+
+const FOCUS_TAG_MAP: Partial<Record<TrainingFocus, TagId>> = {
+  POWERPLAY_BATTING: 'PP_PRO_BAT',
+  DEATH_BATTING: 'DEATH_PRO_BAT',
+  SPIN_HITTING: 'SPIN_SMASHER',
+  BATTING_SPIN: 'SPIN_SMASHER',
+  BATTING_PACE: 'PACE_BASHER',
+  POWER_HITTING: 'FINISHER',
+  DEATH_BOWLING: 'DEATH_PRO_BOWL',
+  BOWLING_PACE_SEAM: 'PP_PRO_BOWL',
+};
+
+const PATH_TAG_MAP: Partial<Record<DevelopmentPath, TagId>> = {
+  POWER_HITTER: 'PACE_BASHER',
+  ANCHOR: 'ANCHOR',
+  DEATH_SPECIALIST: 'DEATH_PRO_BOWL',
+  SPIN_HITTER: 'SPIN_SMASHER',
+  PP_ENFORCER: 'PP_PRO_BAT',
+};
+
 export function processMonthlyDevelopment(state: GameState, rng: SeededRNG): string[] {
   const improvedIds: string[] = [];
   for (const team of Object.values(state.teams)) {
+    const teamMatchesPlayed = Math.max(0, ...team.squadIds.map((id) => state.players[id]?.seasonStats.matches ?? 0));
+    const academyBonus = 1 + Math.max(0, (team.facilities?.academy ?? 1) - 1) * 0.06;
+
     for (const pid of team.squadIds) {
       const p = state.players[pid];
       if (!p || p.isRetired) continue;
+      const g = ensureGroomingState(p);
+      g.careerArc = p.age <= 24 ? 'RISING' : p.age <= 31 ? 'PEAK' : 'VETERAN';
+
       const ovr = getPlayerOverall(p);
       const room = Math.max(0, p.hidden.potential - ovr);
-      if (room === 0 || ovr >= 78) {
+      const focus = team.trainingPlans[pid]?.focus ?? 'NONE';
+
+      // Domestic loan grants steady match XP
+      if (g.isOnDomesticLoan && !p.injury) {
+        p.xp = (p.xp ?? 0) + 14;
+      }
+
+      // Advance tag progress from training focus, development path, and mentor
+      const targetTag = FOCUS_TAG_MAP[focus] ?? PATH_TAG_MAP[g.developmentPath ?? 'NONE'];
+      if (targetTag) {
+        p.tagProgress = p.tagProgress ?? {};
+        let tagStep = 10;
+        if (g.mentorId === 'COACH') tagStep += 4;
+        else if (g.mentorId && state.players[g.mentorId]) {
+          const mentor = state.players[g.mentorId];
+          if (mentor.tags?.some((t) => t.id === targetTag)) tagStep += 5;
+          else tagStep += 2;
+        }
+        if (g.isOnDomesticLoan) tagStep += 3;
+        const nextProg = Math.min(100, (p.tagProgress[targetTag] ?? 0) + tagStep);
+        p.tagProgress[targetTag] = nextProg;
+        if (nextProg >= 100 && !p.tags?.some((t) => t.id === targetTag)) {
+          p.tags = [...(p.tags ?? []), { id: targetTag, level: 1, earnedSeason: state.clock.seasonNumber }];
+        }
+      }
+
+      if (room === 0) {
         p.xp = 0;
+        g.ceilingReached = true;
         continue;
       }
+
       const ageRate =
-        p.age <= 21 ? 1.0 : p.age <= 24 ? 0.75 : p.age <= 27 ? 0.45 : p.age <= 30 ? 0.2 : 0;
+        p.age <= 21 ? 1.0 : p.age <= 24 ? 0.78 : p.age <= 27 ? 0.5 : p.age <= 30 ? 0.25 : 0.08;
       const xp = p.xp ?? 0;
       let gain = (xp / DEVELOPMENT_CONFIG.xpDivisor) * ageRate * (p.hidden.developmentRate / 70) * Math.min(1, room / 10);
-      if (ovr >= 76) gain *= 0.4;
+
+      // Facility academy bonus for young players
+      if (p.age <= 23) gain *= academyBonus;
+
+      // Mentor bonus (bounded +15%..+25%)
+      if (g.mentorId === 'COACH') {
+        gain *= 1.15;
+      } else if (g.mentorId && state.players[g.mentorId]) {
+        const mentor = state.players[g.mentorId];
+        const mentorSkill = (mentor.mental.leadership + mentor.hidden.professionalism) / 200;
+        gain *= 1 + Math.min(0.25, 0.1 + mentorSkill * 0.15);
+      }
+
+      // Playing time matters: benched players develop slower unless on domestic loan
+      if (teamMatchesPlayed >= 4 && p.seasonStats.matches === 0 && !g.isOnDomesticLoan) {
+        gain *= 0.65;
+      }
+
+      if (ovr >= 82) gain *= 0.35;
+      else if (ovr >= 76) gain *= 0.65;
+
       const seasonGained = p.seasonOvrGained ?? 0;
       gain = Math.min(gain, room, Math.max(0, DEVELOPMENT_CONFIG.seasonCap - seasonGained));
       const total = gain + (p.xpCarry ?? 0);
@@ -350,7 +478,6 @@ export function processMonthlyDevelopment(state: GameState, rng: SeededRNG): str
 
       if (targetSteps <= 0) continue;
 
-      const focus = team.trainingPlans[pid]?.focus ?? 'NONE';
       const targetOvr = Math.min(p.hidden.potential, ovr + targetSteps);
       let safety = 0;
       while (getPlayerOverall(p) < targetOvr && safety < 24) {
@@ -365,12 +492,85 @@ export function processMonthlyDevelopment(state: GameState, rng: SeededRNG): str
         p.seasonOvrGained = seasonGained + gainedOvr;
         improvedIds.push(pid);
       }
+      g.potentialRealized = Math.min(100, Math.round((getPlayerOverall(p) / Math.max(1, p.hidden.potential)) * 100));
+      evaluatePlayerTags(p, state.clock.seasonNumber);
     }
   }
   if (improvedIds.length > 0) {
     gameEvents.emit('TRAINING_COMPLETED', { day: state.clock.day, improvedPlayerIds: improvedIds });
   }
   return improvedIds;
+}
+
+export interface GroomingReport {
+  potentialRealizedPct: number;
+  stageLabel: string;
+  careerArc: 'RISING' | 'PEAK' | 'VETERAN';
+  bottleneck: string;
+  recommendedFocus: TrainingFocus;
+  path: DevelopmentPath;
+  mentorName: string | null;
+  isUncertain: boolean;
+  isOnDomesticLoan: boolean;
+}
+
+export function getGroomingReport(game: GameState, player: Player): GroomingReport {
+  const g = player.grooming;
+  const ovr = getPlayerOverall(player);
+  const isUserTeam = player.contract.teamId === game.userTeamId;
+  const rep = game.scoutReports?.[player.id];
+  const isUncertain = !isUserTeam && (rep?.knowledgeLevel ?? 0) < 80;
+
+  const potentialRealizedPct = isUncertain
+    ? Math.min(95, Math.max(40, Math.round((ovr / Math.max(1, ovr + 8)) * 100)))
+    : Math.min(100, Math.round((ovr / Math.max(1, player.hidden.potential)) * 100));
+
+  const careerArc: 'RISING' | 'PEAK' | 'VETERAN' =
+    g?.careerArc ?? (player.age <= 24 ? 'RISING' : player.age <= 31 ? 'PEAK' : 'VETERAN');
+
+  let bottleneck = 'None — progressing well';
+  if (player.injury) bottleneck = `Injured (${player.injury.daysRemaining}d remaining)`;
+  else if (ovr >= player.hidden.potential && !isUncertain) bottleneck = 'Potential ceiling reached';
+  else if (player.age >= 32) bottleneck = 'Age curve slowing physical/reflex gains';
+  else if (player.seasonStats.matches === 0 && !g?.isOnDomesticLoan) bottleneck = 'Lack of match time (consider XI rotation or Domestic Loan)';
+  else if (player.hidden.professionalism < 55 && !isUncertain) bottleneck = 'Low professionalism reduces training consistency';
+  else if (!g?.mentorId && player.age <= 24) bottleneck = 'No mentor assigned — pair with a senior or coach';
+
+  const isBowler = isBowlerOption(player);
+  const isSpin = isSpinStyle(player.bowlingStyle);
+  let recommendedFocus: TrainingFocus = 'FITNESS';
+  if (player.fatigue >= 65) recommendedFocus = 'REST';
+  else if (isBowler) {
+    recommendedFocus = isSpin
+      ? 'BOWLING_SPIN_VARIATIONS'
+      : player.bowling.deathSkill < player.bowling.accuracy
+      ? 'DEATH_BOWLING'
+      : 'BOWLING_PACE_SEAM';
+  } else if (player.batting.vsSpin < player.batting.vsPace - 6) {
+    recommendedFocus = 'SPIN_HITTING';
+  } else if (player.role === 'FINISHER') {
+    recommendedFocus = 'DEATH_BATTING';
+  } else if (player.role === 'OPENER') {
+    recommendedFocus = 'POWERPLAY_BATTING';
+  } else {
+    recommendedFocus = 'BATTING_PACE';
+  }
+
+  let mentorName: string | null = null;
+  if (g?.mentorId === 'COACH') mentorName = 'Specialist Coach';
+  else if (g?.mentorId && game.players[g.mentorId]) mentorName = game.players[g.mentorId].name;
+
+  return {
+    potentialRealizedPct,
+    stageLabel: g?.stage ?? (player.isUncapped ? 'PROSPECT' : careerArc),
+    careerArc,
+    bottleneck,
+    recommendedFocus,
+    path: g?.developmentPath ?? 'NONE',
+    mentorName,
+    isUncertain,
+    isOnDomesticLoan: Boolean(g?.isOnDomesticLoan),
+  };
 }
 
 export function autoAssignBenchTraining(team: Team, players: Record<string, Player>): number {

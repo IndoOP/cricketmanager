@@ -29,6 +29,7 @@ import { getStatMatchup } from './battingStats';
 import { getStatBowlingMatchup } from './bowlingStats';
 import { isSpinStyle } from './playerUtils';
 import { LiveConditions } from './conditions';
+import { getTagEngineMods } from './tags';
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
@@ -137,6 +138,8 @@ export interface BallEnv {
   batReviewsLeft: number;
   fieldReviewsLeft: number;
   bowlerPlan?: BowlerPlan;
+  isPlayoff?: boolean;
+  strikerApproachOverride?: MatchApproach;
 }
 
 export interface DeliveryResult {
@@ -218,7 +221,7 @@ function approachMult(a: MatchApproach): { aggr: number; risk: number } {
 }
 
 export function batterIntent(env: BallEnv): { aggr: number; risk: number; intent: Intent } {
-  const { aggr: a0, risk: r0 } = approachMult(env.approach);
+  const { aggr: a0, risk: r0 } = approachMult(env.strikerApproachOverride ?? env.approach);
   let aggr = a0;
   let risk = r0;
   const wih = 10 - env.wickets;
@@ -463,6 +466,22 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
   else if (bs === 'SLA') angle = lh ? 1.03 : 0.99;
   const lrCombo = env.striker.battingHand !== env.nonStriker.battingHand ? 1.03 : 1;
 
+  const isChase = env.targetRuns !== undefined;
+  const ballsLeft = Math.max(1, env.totalOvers * 6 - env.legalBalls);
+  const runsNeeded = isChase ? Math.max(0, env.targetRuns! - env.totalRuns) : 0;
+  const rrr = isChase ? (runsNeeded / ballsLeft) * 6 : 0;
+  const isTightChase = isChase && (rrr >= 9.5 || (ballsLeft <= 24 && runsNeeded <= 45));
+  const tagMods = getTagEngineMods({
+    striker,
+    bowler,
+    phase: ph.key,
+    isSpin,
+    isChase,
+    isTightChase,
+    isPlayoff: Boolean(env.isPlayoff),
+    pitchType: venue.pitchType,
+  });
+
   // ---- delivery layer (mean-preserving) ----------------------------------
   const mix = deliveryMix(bowler, isSpin, ph, cond, intent, env.bowlerPlan ?? 'NORMAL');
   const wsum = mix.reduce((s, m) => s + m.w, 0);
@@ -470,7 +489,7 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
   const keys: (keyof Fx)[] = ['wk', 'four', 'six', 'one', 'wide', 'nb'];
   const probs: number[] = [];
   for (const m of mix) {
-    const e = execProb(bowler, m.type, cond, tiredPts);
+    const e = clamp(execProb(bowler, m.type, cond, tiredPts) * tagMods.bowlExec, 0.3, 0.94);
     const fx = DELIVERY_FX[m.type];
     const pw = m.w / wsum;
     for (const k of keys) mean[k] += pw * (e * fx.ok[k] + (1 - e) * fx.miss[k]);
@@ -510,25 +529,25 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
   const legBye = 0.012;
 
   const settle = settledness(env.strikerBalls);
-  let wicket = STAT_MODEL.wicketBase * batWk * bowlWk * Math.exp(-ctxEdge * 0.44) * risk * phaseWk * settle * assist * moveMult * field.wk * leaderMult * dm('wk');
+  let wicket = STAT_MODEL.wicketBase * batWk * bowlWk * tagMods.batWk * tagMods.bowlWk * Math.exp(-ctxEdge * 0.44) * risk * phaseWk * settle * assist * moveMult * field.wk * leaderMult * dm('wk');
   wicket *= 1 / angle;
   wicket = env.freeHit ? 0 : clamp(wicket, 0.012, 0.2);
 
   const venueBat = Math.pow(venue.battingFriendly * boundaryMult, STAT_MODEL.venuePow);
   const six = clamp(
-    STAT_MODEL.sixBase * batSix * bowlBoundary * batRun * bowlRun * Math.exp(ctxEdge * 0.22) * Math.pow(aggr, 1.2) * phaseSix * venueBat * Math.pow(cond.batEase, 1.3) * field.six * dm('six') * lrCombo,
+    STAT_MODEL.sixBase * batSix * bowlBoundary * tagMods.batBoundary * tagMods.bowlBoundary * batRun * bowlRun * Math.exp(ctxEdge * 0.22) * Math.pow(aggr, 1.2) * phaseSix * venueBat * Math.pow(cond.batEase, 1.3) * field.six * dm('six') * lrCombo,
     0.006,
     0.22
   );
   const four = clamp(
-    STAT_MODEL.fourBase * batFour * bowlBoundary * batRun * bowlRun * Math.exp(ctxEdge * 0.22) * aggr * phaseFour * venueBat * cond.batEase * field.four * dm('four') * lrCombo * angle,
+    STAT_MODEL.fourBase * batFour * bowlBoundary * tagMods.batBoundary * tagMods.bowlBoundary * batRun * bowlRun * Math.exp(ctxEdge * 0.22) * aggr * phaseFour * venueBat * cond.batEase * field.four * dm('four') * lrCombo * angle,
     0.03,
     0.27
   );
   const three = 0.006;
   const two = clamp((STAT_MODEL.twoBase + (striker.batting.running - 65) * 0.001) * field.two * Math.pow(aggr, 0.3), 0.035, 0.12);
   const rotAdj = 1 / Math.max(0.5, Math.pow(aggr, 0.35)); // attacking batters rotate less, defending ones more
-  const one = clamp(STAT_MODEL.oneBase * batRot * Math.pow(bowlDot, -0.75) * rotAdj * field.one * dm('one') * STAT_MODEL.phaseOne[ph.isPowerplay ? 0 : ph.isDeath ? 2 : 1], 0.18, 0.5);
+  const one = clamp(STAT_MODEL.oneBase * batRot * tagMods.batRot * Math.pow(bowlDot, -0.75) * rotAdj * field.one * dm('one') * STAT_MODEL.phaseOne[ph.isPowerplay ? 0 : ph.isDeath ? 2 : 1], 0.18, 0.5);
 
   const sum = wide + nb + bye + legBye + wicket + six + four + three + two + one;
   const dot = Math.max(0.1, 1 - sum);

@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { BallEvent } from '../../engine/types';
-import { Card, ScorebugTag } from './kit';
+import { Card, EmptyState, ScorebugTag } from './kit';
 
 interface FielderPos {
   id: number;
@@ -119,6 +119,9 @@ export const MatchVisualsPanel: React.FC<{
 
       {subTab === 'WAGON' && (
         <div className="flex flex-col items-center gap-2">
+          {wagonShots.length === 0 && (
+            <EmptyState title="No shots yet" description="Shot directions will appear after the first scoring delivery." />
+          )}
           <svg viewBox="0 0 200 200" className="h-48 w-48">
             <circle cx="100" cy="100" r="92" fill="#0A1914" stroke="#334155" strokeWidth="2" />
             <circle cx="100" cy="100" r="52" fill="none" stroke="#475569" strokeDasharray="3 3" strokeWidth="1" />
@@ -152,6 +155,9 @@ export const MatchVisualsPanel: React.FC<{
 
       {subTab === 'PITCH' && (
         <div className="flex flex-col items-center gap-2">
+          {pitchDots.length === 0 && (
+            <EmptyState title="No deliveries yet" description="The pitch map fills in as the innings progresses." />
+          )}
           <svg viewBox="0 0 200 180" className="h-48 w-52">
             <rect x="45" y="12" width="110" height="156" rx="6" fill="#B89B6E" fillOpacity="0.22" stroke="#64748B" />
             <line x1="45" y1="36" x2="155" y2="36" stroke="#E2E8F0" strokeWidth="1.5" />
@@ -223,7 +229,7 @@ export const MatchVisualsPanel: React.FC<{
                 className="cursor-grab active:cursor-grabbing"
               >
                 <circle cx={f.x} cy={f.y} r="6.5" fill="#E11D48" stroke="#FFFFFF" strokeWidth="1.5" />
-                <text x={f.x} y={f.y + 13} textAnchor="middle" fill="#CBD5E1" fontSize="6.5" fontWeight="bold">
+                <text x={f.x} y={f.y + 13} textAnchor="middle" fill="#CBD5E1" fontSize="12" fontWeight="bold">
                   {f.label}
                 </text>
               </g>

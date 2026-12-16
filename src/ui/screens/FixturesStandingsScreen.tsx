@@ -8,9 +8,13 @@ export const FixturesStandingsScreen: React.FC = () => {
   const { game, setActiveMatchFixtureId, setActiveTab, setSelectedPlayerId } = useGameStore();
   const [tab, setTab] = useState<'STANDINGS' | 'FIXTURES' | 'STATS'>('STANDINGS');
   const [onlyMyTeam, setOnlyMyTeam] = useState(false);
+  const [selectedSeason, setSelectedSeason] = useState<'CURRENT' | number>('CURRENT');
 
   if (!game) return null;
-  const sorted = sortStandings(game.standings);
+  const pastEntry = selectedSeason !== 'CURRENT'
+    ? (game.history ?? []).find((h) => h.seasonNumber === selectedSeason) ?? null
+    : null;
+  const sorted = pastEntry?.standings ? sortStandings(pastEntry.standings) : sortStandings(game.standings);
   const playoffs = game.fixtures.filter((f) => f.stage !== 'LEAGUE');
   const displayedFixtures = game.fixtures.filter(
     (f) => !onlyMyTeam || f.homeTeamId === game.userTeamId || f.awayTeamId === game.userTeamId
@@ -25,7 +29,7 @@ export const FixturesStandingsScreen: React.FC = () => {
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
         <button
           onClick={() => setTab('STANDINGS')}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+          className={`min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 active:scale-[0.98] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
             tab === 'STANDINGS' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-900 text-slate-300'
           }`}
         >
@@ -33,7 +37,7 @@ export const FixturesStandingsScreen: React.FC = () => {
         </button>
         <button
           onClick={() => setTab('FIXTURES')}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+          className={`min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 active:scale-[0.98] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
             tab === 'FIXTURES' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-900 text-slate-300'
           }`}
         >
@@ -41,17 +45,69 @@ export const FixturesStandingsScreen: React.FC = () => {
         </button>
         <button
           onClick={() => setTab('STATS')}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+          className={`min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 active:scale-[0.98] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
             tab === 'STATS' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-900 text-slate-300'
           }`}
         >
           <BarChart3 className="h-3.5 w-3.5" /> Orange & Purple Cap
         </button>
+
+        {(game.history?.length ?? 0) > 0 && (
+          <select
+            aria-label="Browse season"
+            value={String(selectedSeason)}
+            onChange={(e) => setSelectedSeason(e.target.value === 'CURRENT' ? 'CURRENT' : Number(e.target.value))}
+            className="ml-auto rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-slate-200"
+          >
+            <option value="CURRENT">Current Season (S{game.clock.seasonNumber})</option>
+            {[...(game.history ?? [])]
+              .sort((a, b) => b.seasonNumber - a.seasonNumber)
+              .map((h) => (
+                <option key={h.seasonNumber} value={String(h.seasonNumber)}>
+                  Season {h.seasonNumber} Archive
+                </option>
+              ))}
+          </select>
+        )}
       </div>
+
+      {pastEntry && (
+        <Card className="border-amber-500/30 bg-amber-500/5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="font-bold text-amber-300">
+              Season {pastEntry.seasonNumber} Archive • Champion: {game.teams[pastEntry.championTeamId]?.name ?? pastEntry.championTeamId} • Runner-Up: {game.teams[pastEntry.runnerUpTeamId]?.name ?? pastEntry.runnerUpTeamId}
+            </div>
+            <div className="text-slate-300">Your finish: #{pastEntry.userFinishPosition}</div>
+          </div>
+          {pastEntry.playoffResults && pastEntry.playoffResults.length > 0 && (
+            <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+              {pastEntry.playoffResults.map((po, i) => (
+                <div key={i} className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-1.5 text-xs">
+                  <span className="font-bold text-emerald-300">{po.stage}: </span>
+                  <span className="text-slate-300">{po.summary}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
 
       {tab === 'STANDINGS' && (
         <div className="space-y-5">
-          <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/90">
+          <div className="space-y-2 lg:hidden">
+            {sorted.map((row, idx) => {
+              const t = game.teams[row.teamId];
+              const isUser = row.teamId === game.userTeamId;
+              return <details key={row.teamId} className={`rounded-xl border p-3 ${isUser ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-slate-800 bg-slate-900/90'}`}>
+                <summary className="min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 flex cursor-pointer list-none items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-2"><b className="text-sm text-slate-400">#{idx + 1}</b><span className="truncate text-sm font-bold text-white">{t.name}</span></span>
+                  <span className="shrink-0 rounded-lg bg-slate-950 px-2.5 py-1 text-sm font-black text-emerald-300">{row.points} pts</span>
+                </summary>
+                <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-800 pt-2 text-xs text-slate-300"><span>Played <b>{row.played}</b></span><span>Won <b className="text-emerald-300">{row.won}</b></span><span>Lost <b className="text-rose-300">{row.lost}</b></span><span className="col-span-3">NRR <b className={row.nrr >= 0 ? 'text-emerald-300' : 'text-rose-300'}>{row.nrr >= 0 ? '+' : ''}{row.nrr.toFixed(3)}</b></span><span className="col-span-3 flex items-center gap-1">Form {row.recentForm.map((form, i) => <b key={i} className={`rounded px-2 py-1 ${form === 'W' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>{form}</b>)}</span></div>
+              </details>;
+            })}
+          </div>
+          <div className="hidden overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/90 lg:block">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-800 bg-slate-950/60 text-slate-400">
                 <tr>
@@ -88,7 +144,7 @@ export const FixturesStandingsScreen: React.FC = () => {
                           {row.recentForm.map((f, i) => (
                             <span
                               key={i}
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              className={`rounded px-1.5 py-0.5 text-xs lg:text-[10px] font-bold ${
                                 f === 'W' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
                               }`}
                             >
@@ -105,7 +161,7 @@ export const FixturesStandingsScreen: React.FC = () => {
           </div>
 
           {/* Standings & NRR Race Chart */}
-          <Card className="p-4">
+          <Card className="hidden p-4 lg:block">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ScorebugTag>RACE</ScorebugTag>
@@ -164,7 +220,7 @@ export const FixturesStandingsScreen: React.FC = () => {
               {playoffs.length > 0 ? 'Playoffs & Final Bracket' : 'Projected Playoffs & Final Bracket (Top 4 Qualify)'}
             </h3>
             {playoffs.length > 0 ? (
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid gap-3 lg:grid-cols-4">
                 {playoffs.map((f) => (
                   <button
                     key={f.id}
@@ -185,7 +241,7 @@ export const FixturesStandingsScreen: React.FC = () => {
                 ))}
               </div>
             ) : (
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+              <div className="grid gap-3 lg:grid-cols-4 text-xs">
                 <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
                   <div className="font-bold text-amber-300">QUALIFIER 1 (Day 79)</div>
                   <div className="mt-1 text-white">
@@ -232,7 +288,7 @@ export const FixturesStandingsScreen: React.FC = () => {
               {game.teams[game.userTeamId].shortName} Matches Only
             </button>
           </div>
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="grid gap-2.5 lg:grid-cols-2">
             {displayedFixtures.map((f) => {
               const res = f.result;
               return (
@@ -245,14 +301,14 @@ export const FixturesStandingsScreen: React.FC = () => {
                   className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 text-left text-xs hover:border-emerald-500/50"
                 >
                   <div>
-                    <div className="text-[10px] text-slate-400">
+                    <div className="text-xs text-slate-400">
                       Match #{f.matchNumber} ({f.stage.replace('_', ' ')}) • Day {f.day} • {game.venues[f.venueId]?.city}
                     </div>
                     <div className="mt-0.5 font-bold text-white">
                       {game.teams[f.homeTeamId]?.shortName} (H) vs {game.teams[f.awayTeamId]?.shortName} (A)
                     </div>
                     {res && (
-                      <div className="mt-1 text-[11px] text-slate-300">
+                      <div className="mt-1 text-xs text-slate-300">
                         {game.teams[res.innings1.battingTeamId]?.shortName} {res.innings1.totalRuns}/{res.innings1.wickets} ({res.innings1.oversText}) •{' '}
                         {game.teams[res.innings2.battingTeamId]?.shortName} {res.innings2.totalRuns}/{res.innings2.wickets} ({res.innings2.oversText})
                       </div>
@@ -262,7 +318,7 @@ export const FixturesStandingsScreen: React.FC = () => {
                     {f.played && res ? (
                       <div className="space-y-1">
                         <div className="font-semibold text-emerald-400">{res.marginText}</div>
-                        <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+                          <span className="inline-flex min-h-11 items-center gap-1 rounded bg-sky-500/20 px-2 py-0.5 text-xs font-bold text-sky-300">
                           <FileText className="h-3 w-3" /> Scorecard
                         </span>
                       </div>
@@ -278,7 +334,7 @@ export const FixturesStandingsScreen: React.FC = () => {
       )}
 
       {tab === 'STATS' && (
-        <div className="grid gap-5 md:grid-cols-2">
+        <div className="grid gap-5 lg:grid-cols-2">
           <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
             <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-orange-400">Orange Cap Race (Runs)</h3>
             <div className="space-y-1.5 text-xs">

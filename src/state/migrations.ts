@@ -1,7 +1,7 @@
 import { GameState } from '../engine/types';
 import { ALL_RATING_KEYS, getPlayerAttr, recomputeRatings } from '../engine/ratingLayers';
 
-export const CURRENT_STATE_VERSION = 3;
+export const CURRENT_STATE_VERSION = 4;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -56,6 +56,19 @@ export function migrateGameState(raw: GameState): GameState {
     }
 
     state.version = 3;
+  }
+
+  if (ver < 4) {
+    for (const p of Object.values(state.players ?? {})) {
+      if (Array.isArray(p.seasonHistory)) {
+        for (const sh of p.seasonHistory) {
+          if (!sh.stats) {
+            sh.partial = true;
+          }
+        }
+      }
+    }
+    state.version = 4;
   }
 
   return state;

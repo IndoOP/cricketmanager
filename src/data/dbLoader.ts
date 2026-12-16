@@ -20,6 +20,7 @@ import { createEmptySeasonStats, getPlayerOverall, isBowlerOption } from '../eng
 import { deriveCareerStatsFromAttributes, syncPlayerRatingsFromCareerStats } from '../engine/statsRatingEngine';
 import { attachBattingProfile, RawStatsEntry } from '../engine/battingStats';
 import { attachBowlingProfile, RawBowlingStatsEntry } from '../engine/bowlingStats';
+import { evaluatePlayerTags } from '../engine/tags';
 
 export interface DatabasePack {
   version: number;
@@ -67,17 +68,100 @@ export type FixedRatingEntry = {
   key: string;
   name: string;
   ratingMode: string;
+  age?: number;
+  nationality?: string;
   role?: PlayerRole;
   isOverseas?: boolean;
+  isUncapped?: boolean;
+  battingHand?: BattingHand;
+  bowlingStyle?: BowlingStyle;
+  archetype?: Player['archetype'];
   basePriceCr?: number;
   batting?: Player['batting'];
   bowling?: Player['bowling'];
   mental?: Player['mental'];
-  fielding?: { catching: number };
-  physical?: { fitness: number };
+  fielding?: Partial<Player['fielding']>;
+  physical?: Partial<Player['physical']>;
+  hidden?: Partial<Player['hidden']>;
   fatigue?: number;
   careerStats?: Player['careerStats'];
+  battingProfile?: Player['battingProfile'];
+  bowlingProfile?: Player['bowlingProfile'];
+  tags?: Player['tags'];
 };
+
+export const CUSTOM_DB_FORMAT_VERSION = 2;
+
+export function playerToFixedEntry(p: Player): FixedRatingEntry {
+  const key = p.contract.teamId ? `${p.contract.teamId}:${p.name}` : p.id;
+  return {
+    key,
+    name: p.name,
+    ratingMode: 'fixed',
+    age: p.age,
+    nationality: p.nationality,
+    role: p.role,
+    isOverseas: p.isOverseas,
+    isUncapped: p.isUncapped,
+    battingHand: p.battingHand,
+    bowlingStyle: p.bowlingStyle,
+    archetype: p.archetype,
+    basePriceCr: p.basePriceCr,
+    batting: { ...p.batting },
+    bowling: { ...p.bowling },
+    mental: { ...p.mental },
+    fielding: { ...p.fielding },
+    physical: { ...p.physical },
+    hidden: { ...p.hidden },
+    fatigue: p.fatigue,
+    careerStats: { ...p.careerStats },
+    battingProfile: p.battingProfile ? structuredClone(p.battingProfile) : undefined,
+    bowlingProfile: p.bowlingProfile ? structuredClone(p.bowlingProfile) : undefined,
+    tags: p.tags ? structuredClone(p.tags) : undefined,
+  };
+}
+
+export function validateAndParseCustomDb(
+  raw: unknown,
+): { ok: true; entries: FixedRatingEntry[]; version: number } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Invalid JSON root: expected an object.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const version = typeof obj.version === 'number' ? obj.version : 1;
+  if (version > CUSTOM_DB_FORMAT_VERSION) {
+    return {
+      ok: false,
+      error: `Unsupported database format version ${version} (max supported: ${CUSTOM_DB_FORMAT_VERSION}).`,
+    };
+  }
+  if (!Array.isArray(obj.players)) {
+    return { ok: false, error: 'Invalid database file: missing "players" array.' };
+  }
+  const entries: FixedRatingEntry[] = [];
+  for (let i = 0; i < obj.players.length; i++) {
+    const item = obj.players[i];
+    if (!item || typeof item !== 'object') {
+      return { ok: false, error: `Invalid player entry at index ${i}: expected an object.` };
+    }
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.name !== 'string' || !rec.name.trim()) {
+      return { ok: false, error: `Invalid player entry at index ${i}: missing non-empty "name".` };
+    }
+    if (rec.age !== undefined && (typeof rec.age !== 'number' || rec.age < 14 || rec.age > 55)) {
+      return { ok: false, error: `Invalid age for "${rec.name}": expected 14–55.` };
+    }
+    if (rec.basePriceCr !== undefined && (typeof rec.basePriceCr !== 'number' || rec.basePriceCr < 0)) {
+      return { ok: false, error: `Invalid basePriceCr for "${rec.name}": expected >= 0.` };
+    }
+    entries.push({
+      ...(rec as unknown as FixedRatingEntry),
+      key: typeof rec.key === 'string' && rec.key.trim() ? rec.key : rec.name,
+      ratingMode: typeof rec.ratingMode === 'string' ? rec.ratingMode : 'fixed',
+    });
+  }
+  return { ok: true, entries, version };
+}
 
 export const CUSTOM_RATINGS_STORAGE_KEY = 'ipl_custom_player_ratings_v1';
 
@@ -187,16 +271,25 @@ function buildRealPlayer(
     RATINGS_BY_KEY.get(lookupKey) ??
     RATINGS_BY_NAME.get(spec.name);
   if (fixed) {
+    if (fixed.age !== undefined) template.age = fixed.age;
+    if (fixed.nationality) template.nationality = fixed.nationality;
     if (fixed.role) template.role = fixed.role;
     if (fixed.isOverseas !== undefined) template.isOverseas = fixed.isOverseas;
+    if (fixed.isUncapped !== undefined) template.isUncapped = fixed.isUncapped;
+    if (fixed.battingHand) template.battingHand = fixed.battingHand;
+    if (fixed.bowlingStyle) template.bowlingStyle = fixed.bowlingStyle;
+    if (fixed.archetype) template.archetype = fixed.archetype;
     if (fixed.basePriceCr !== undefined) template.basePriceCr = fixed.basePriceCr;
     if (fixed.batting) template.batting = { ...fixed.batting };
     if (fixed.bowling) template.bowling = { ...fixed.bowling };
     if (fixed.mental) template.mental = { ...fixed.mental };
-    if (fixed.fielding) template.fielding.catching = fixed.fielding.catching;
-    if (fixed.physical) template.physical.fitness = fixed.physical.fitness;
+    if (fixed.fielding) template.fielding = { ...template.fielding, ...fixed.fielding };
+    if (fixed.physical) template.physical = { ...template.physical, ...fixed.physical };
+    if (fixed.hidden) template.hidden = { ...template.hidden, ...fixed.hidden };
     if (fixed.fatigue !== undefined) template.fatigue = fixed.fatigue;
     if (fixed.careerStats) template.careerStats = { ...template.careerStats, ...fixed.careerStats };
+    if (fixed.battingProfile) template.battingProfile = structuredClone(fixed.battingProfile);
+    if (fixed.bowlingProfile) template.bowlingProfile = structuredClone(fixed.bowlingProfile);
   }
 
   const hasCustomOverride = Boolean(customMap[lookupKey] ?? customMap[spec.name]);
@@ -249,6 +342,11 @@ function buildRealPlayer(
       trainingFocusHistory: [],
       ceilingReached: false,
     };
+  }
+
+  evaluatePlayerTags(template, 1);
+  if (fixed?.tags) {
+    template.tags = structuredClone(fixed.tags);
   }
 
   return template;

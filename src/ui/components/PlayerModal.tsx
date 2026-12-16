@@ -1,10 +1,13 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { X, Shield, Plane, Activity, Award } from 'lucide-react';
-import { Player } from '../../engine/types';
+import { DevelopmentPath, Player } from '../../engine/types';
+import { getGroomingReport } from '../../engine/trainingEngine';
 import { formatRole, getBattingRating, getBowlingRating, getFieldingRating, getPlayerOverall } from '../../engine/playerUtils';
 import { getKnownRatings } from '../../engine/scoutingEngine';
 import { useGameStore } from '../../state/gameStore';
 import { PlayerAvatar, ProgressBar, ScorebugTag } from './kit';
+import { TagChips } from './TagChips';
 interface PlayerModalProps {
   player: Player;
   teamName?: string;
@@ -20,6 +23,16 @@ function attrColor(val: number): string {
 
 export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onClose }) => {
   const game = useGameStore((s) => s.game);
+  const setPlayerDevelopmentPath = useGameStore((s) => s.setPlayerDevelopmentPath);
+  const setPlayerMentor = useGameStore((s) => s.setPlayerMentor);
+  const toggleDomesticLoan = useGameStore((s) => s.toggleDomesticLoan);
+  const groomingReport = game ? getGroomingReport(game, player) : null;
+  const isUserPlayer = Boolean(game && player.contract.teamId === game.userTeamId);
+  const seniorMentors = game && isUserPlayer
+    ? game.teams[game.userTeamId].squadIds
+        .map((id) => game.players[id])
+        .filter((p): p is NonNullable<typeof p> => Boolean(p && p.id !== player.id && (p.age >= 27 || getPlayerOverall(p) >= 80)))
+    : [];
   const known = game ? getKnownRatings(game, player.id) : null;
   const ovr = known ? known.ovrMid : getPlayerOverall(player);
   const displayOvr = known ? known.displayOvr : String(ovr);
@@ -27,38 +40,43 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
   const bowl = known && !known.exact ? known.bowlMin : getBowlingRating(player);
   const fld = getFieldingRating(player);
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={onClose}>
+  const modal = (
+    <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/75 p-2 sm:p-4 backdrop-blur-sm" onClick={onClose}>
       <div
-        className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
+        className="mobile-modal-full max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between border-b border-slate-800 bg-[#070B14]/90 p-5">
-          <div className="flex items-center gap-3.5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 bg-[#070B14]/90 p-3.5 sm:p-5">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <PlayerAvatar name={player.name} size="lg" />
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-2xl font-extrabold uppercase tracking-wide text-white">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="truncate font-display text-xl sm:text-2xl font-extrabold uppercase tracking-wide text-white">
                   {player.name}
                 </h2>
                 {player.isOverseas && <ScorebugTag tone="sky">{player.nationality}</ScorebugTag>}
                 {player.isUncapped && <ScorebugTag tone="amber">Uncapped</ScorebugTag>}
               </div>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-slate-400 break-words">
                 {formatRole(player.role)} • Age {player.age} • {player.battingHand} •{' '}
                 {player.bowlingStyle === 'NONE' ? 'Does not bowl' : player.bowlingStyle} • {teamName ?? 'Free Agent'}
               </p>
+              {player.tags && player.tags.length > 0 && (
+                <div className="mt-2">
+                  <TagChips tags={player.tags} max={6} />
+                </div>
+              )}
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-1.5 text-center">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1 text-center">
               <div className="text-[11px] font-bold uppercase tracking-wider text-rose-300">
                 OVR{known && !known.exact ? ` (${known.knowledge}%)` : ''}
               </div>
-              <div className="font-display text-2xl font-extrabold text-white tabular-nums">{displayOvr}</div>
+              <div className="font-display text-xl sm:text-2xl font-extrabold text-white tabular-nums">{displayOvr}</div>
             </div>
-            <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white">
+            <button onClick={onClose} className="tap inline-flex items-center justify-center rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white" aria-label="Close">
               <X className="h-5 w-5" />
             </button>
           </div>
@@ -97,7 +115,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
                     return (
                       <g key={a.label}>
                         <line x1="80" y1="80" x2={x2} y2={y2} stroke="#334155" strokeWidth="1" />
-                        <text x={lx} y={ly + 3} textAnchor="middle" fill="#94A3B8" fontSize="8" fontWeight="bold">
+                        <text x={lx} y={ly + 3} textAnchor="middle" fill="#94A3B8" fontSize="12" fontWeight="bold">
                           {a.label}
                         </text>
                       </g>
@@ -304,88 +322,200 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
           </div>
         </div>
 
-        {player.grooming && (
-          <div className="mx-5 mt-5 rounded-lg border border-slate-800 bg-slate-950/40 p-3.5">
-            <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-400">
-              Player Grooming
-            </h3>
-            <div className="grid gap-3 text-sm sm:grid-cols-3">
-              <div className="rounded border border-slate-800 p-2.5">
-                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Stage</div>
-                <div className={`font-bold ${player.grooming.stage === 'STAR' ? 'text-emerald-400' : player.grooming.stage === 'PROSPECT' ? 'text-amber-400' : 'text-sky-400'}`}>
-                  {player.grooming.stage}
-                </div>
-              </div>
-              <div className="rounded border border-slate-800 p-2.5">
-                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Potential Realized</div>
-                <div className="font-bold text-white">{player.grooming.potentialRealized}%</div>
-              </div>
-              <div className="rounded border border-slate-800 p-2.5">
-                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Seasons Tracked</div>
-                <div className="font-bold text-white">{player.grooming.seasonsTracked}</div>
-              </div>
-              <div className="rounded border border-slate-800 p-2.5">
-                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Matches Played</div>
-                <div className="font-bold text-white">{player.grooming.matchesPlayed}</div>
-              </div>
-              <div className="rounded border border-slate-800 p-2.5">
-                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Balls Faced / Bowled</div>
-                <div className="font-bold text-white">{player.grooming.ballsFaced} / {player.grooming.ballsBowled}</div>
-              </div>
-              <div className="rounded border border-slate-800 p-2.5">
-                <div className="mb-1 text-xs font-semibold uppercase text-slate-400">Clutch Balls</div>
-                <div className="font-bold text-white">{player.grooming.clutchBalls}</div>
-              </div>
-              {player.grooming.growthHistory.length > 0 && (
-                <div className="col-span-3 rounded border border-slate-800 p-2.5">
-                  <div className="mb-1 text-xs font-semibold uppercase text-slate-400">OVR Growth (recent seasons)</div>
-                  <div className="flex gap-1 text-xs">
-                    {player.grooming.growthHistory.map((ovr, i) => (
-                      <div key={i} className={`w-4 h-4 rounded flex items-center justify-center text-[10px] ${ovr >= 80 ? 'bg-emerald-500/20 text-emerald-400' : ovr >= 70 ? 'bg-sky-500/20 text-sky-400' : 'bg-slate-800 text-slate-400'}`}>{ovr}</div>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {player.grooming.ceilingReached && (
-                <div className="col-span-3 rounded bg-emerald-500/10 border border-emerald-500/30 p-2.5">
-                  <div className="text-xs text-emerald-400 font-semibold">Ceiling reached — potential fully realized.</div>
-                </div>
+        {groomingReport && (
+          <div className="mx-3.5 sm:mx-5 mt-4 rounded-lg border border-slate-800 bg-slate-950/40 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Grooming & Development Report
+              </h3>
+              {groomingReport.isUncertain && (
+                <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                  Scout estimate (low knowledge)
+                </span>
               )}
             </div>
+            <div className="grid gap-2.5 text-xs sm:grid-cols-3">
+              <div className="rounded border border-slate-800 p-2.5">
+                <div className="mb-1 text-[11px] font-semibold uppercase text-slate-400">Stage / Arc</div>
+                <div className="font-bold text-sky-400">{groomingReport.stageLabel} ({groomingReport.careerArc})</div>
+              </div>
+              <div className="rounded border border-slate-800 p-2.5">
+                <div className="mb-1 text-[11px] font-semibold uppercase text-slate-400">Potential Realized</div>
+                <div className="font-bold text-white">{groomingReport.potentialRealizedPct}%{groomingReport.isUncertain ? ' ±8%' : ''}</div>
+              </div>
+              <div className="rounded border border-slate-800 p-2.5">
+                <div className="mb-1 text-[11px] font-semibold uppercase text-slate-400">Recommended Focus</div>
+                <div className="font-bold text-emerald-300">{groomingReport.recommendedFocus.replace(/_/g, ' ')}</div>
+              </div>
+              <div className="sm:col-span-3 rounded border border-slate-800 bg-slate-900/50 p-2.5">
+                <div className="mb-0.5 text-[11px] font-semibold uppercase text-slate-400">What Holds Player Back</div>
+                <div className="text-slate-200">{groomingReport.bottleneck}</div>
+              </div>
+            </div>
+
+            {isUserPlayer && (
+              <div className="grid gap-2.5 border-t border-slate-800 pt-3 text-xs sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-slate-400">Development Path</label>
+                  <select
+                    value={groomingReport.path}
+                    onChange={(e) => setPlayerDevelopmentPath(player.id, e.target.value as DevelopmentPath)}
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-white"
+                  >
+                    <option value="NONE">Balanced / Default</option>
+                    <option value="POWER_HITTER">Power Hitter</option>
+                    <option value="ANCHOR">Anchor</option>
+                    <option value="SPIN_HITTER">Spin Hitter</option>
+                    <option value="PP_ENFORCER">Powerplay Enforcer</option>
+                    <option value="DEATH_SPECIALIST">Death Specialist</option>
+                    <option value="ALL_ROUND_CORE">All-Round Core</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Mentor</label>
+                  <select
+                    value={player.grooming?.mentorId ?? ''}
+                    onChange={(e) => setPlayerMentor(player.id, e.target.value || null)}
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-white"
+                  >
+                    <option value="">No Mentor</option>
+                    <option value="COACH">Specialist Coach (+15%)</option>
+                    {seniorMentors.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} (OVR {getPlayerOverall(m)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={() => toggleDomesticLoan(player.id)}
+                    className={`w-full rounded-lg border px-3 py-1.5 font-bold transition ${
+                      groomingReport.isOnDomesticLoan
+                        ? 'border-amber-500/50 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    {groomingReport.isOnDomesticLoan ? 'On Domestic Loan (Recall)' : 'Send on Domestic Loan'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Season-by-Season Table */}
+        {/* Season-by-Season Table + Trend Charts */}
         {player.seasonHistory && player.seasonHistory.length > 0 && (
-          <div className="border-t border-slate-800 p-5">
-            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">
-              Season-by-Season History
+          <div className="border-t border-slate-800 p-4 sm:p-5 space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Season-by-Season History & Trends
             </h3>
-            <div className="overflow-x-auto">
+
+            {/* Simple Trend Charts */}
+            {player.seasonHistory.length >= 2 && (
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {(
+                  [
+                    { label: 'Runs', color: '#38BDF8', vals: player.seasonHistory.map((s) => s.runs) },
+                    { label: 'Strike Rate', color: '#34D399', vals: player.seasonHistory.map((s) => s.strikeRate) },
+                    { label: 'Wickets', color: '#FBBF24', vals: player.seasonHistory.map((s) => s.wickets) },
+                    { label: 'Economy', color: '#FB7185', vals: player.seasonHistory.map((s) => s.economy) },
+                  ] as const
+                ).map((chart) => {
+                  const maxV = Math.max(1, ...chart.vals);
+                  const minV = Math.min(0, ...chart.vals);
+                  const span = Math.max(1, maxV - minV);
+                  const pts = chart.vals
+                    .map((v, idx) => {
+                      const x = (idx / Math.max(1, chart.vals.length - 1)) * 92 + 4;
+                      const y = 26 - ((v - minV) / span) * 20;
+                      return `${x.toFixed(1)},${y.toFixed(1)}`;
+                    })
+                    .join(' ');
+                  const latest = chart.vals[chart.vals.length - 1];
+                  return (
+                    <div key={chart.label} className="rounded-lg border border-slate-800 bg-slate-950/60 p-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400">{chart.label}</span>
+                        <span className="font-bold text-white tabular-nums">{latest}</span>
+                      </div>
+                      <svg viewBox="0 0 100 30" className="mt-1 h-7 w-full">
+                        <polyline fill="none" stroke={chart.color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" points={pts} />
+                      </svg>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="mobile-table-card overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
                     <th className="py-1.5 pr-2">Season</th>
-                    <th className="px-2 py-1.5">Mat</th>
-                    <th className="px-2 py-1.5">Runs</th>
-                    <th className="px-2 py-1.5">SR</th>
-                    <th className="px-2 py-1.5">Wkts</th>
-                    <th className="px-2 py-1.5">Econ</th>
+                    <th className="px-2 py-1.5">Team</th>
+                    <th className="px-2 py-1.5 text-right">Mat</th>
+                    <th className="px-2 py-1.5 text-right">Runs</th>
+                    <th className="px-2 py-1.5 text-right">HS</th>
+                    <th className="px-2 py-1.5 text-right">4s/6s</th>
+                    <th className="px-2 py-1.5 text-right">SR</th>
+                    <th className="px-2 py-1.5 text-right">Wkts</th>
+                    <th className="px-2 py-1.5 text-right">BB</th>
+                    <th className="px-2 py-1.5 text-right">Econ</th>
+                    <th className="px-2 py-1.5 text-right">Fld</th>
                     <th className="px-2 py-1.5 text-right">MVP</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 tabular-nums">
-                  {player.seasonHistory.map((sh) => (
-                    <tr key={sh.seasonNumber}>
-                      <td className="py-1.5 pr-2 font-bold text-white">S{sh.seasonNumber}</td>
-                      <td className="px-2 py-1.5 text-slate-300">{sh.matches}</td>
-                      <td className="px-2 py-1.5 text-sky-300 font-semibold">{sh.runs}</td>
-                      <td className="px-2 py-1.5 text-slate-300">{sh.strikeRate.toFixed(1)}</td>
-                      <td className="px-2 py-1.5 text-amber-300 font-semibold">{sh.wickets}</td>
-                      <td className="px-2 py-1.5 text-slate-300">{sh.economy > 0 ? sh.economy.toFixed(2) : '—'}</td>
-                      <td className="px-2 py-1.5 text-right text-emerald-400 font-bold">{sh.mvpPoints}</td>
-                    </tr>
-                  ))}
+                  {player.seasonHistory.map((sh) => {
+                    const st = sh.stats;
+                    const teamCode = sh.teamId && game?.teams[sh.teamId] ? game.teams[sh.teamId].shortName : 'FA';
+                    const fldTotal = st ? st.catches + st.stumpings + st.runOuts : null;
+                    return (
+                      <tr key={sh.seasonNumber}>
+                        <td className="py-1.5 pr-2 font-bold text-white" data-label="Season">
+                          S{sh.seasonNumber}
+                          {sh.partial && <span className="ml-1 text-[10px] text-amber-400">(partial)</span>}
+                        </td>
+                        <td className="px-2 py-1.5 text-slate-300" data-label="Team">{teamCode}</td>
+                        <td className="px-2 py-1.5 text-right text-slate-300" data-label="Mat">{sh.matches}</td>
+                        <td className="px-2 py-1.5 text-right text-sky-300 font-semibold" data-label="Runs">{sh.runs}</td>
+                        <td className="px-2 py-1.5 text-right text-slate-300" data-label="HS">{st ? st.highScore : '—'}</td>
+                        <td className="px-2 py-1.5 text-right text-slate-300" data-label="4s/6s">{st ? `${st.fours}/${st.sixes}` : '—'}</td>
+                        <td className="px-2 py-1.5 text-right text-slate-300" data-label="SR">{sh.strikeRate.toFixed(1)}</td>
+                        <td className="px-2 py-1.5 text-right text-amber-300 font-semibold" data-label="Wkts">{sh.wickets}</td>
+                        <td className="px-2 py-1.5 text-right text-slate-300" data-label="BB">
+                          {st && st.bestBowlingWickets > 0 ? `${st.bestBowlingWickets}/${st.bestBowlingRuns}` : '—'}
+                        </td>
+                        <td className="px-2 py-1.5 text-right text-slate-300" data-label="Econ">{sh.economy > 0 ? sh.economy.toFixed(2) : '—'}</td>
+                        <td className="px-2 py-1.5 text-right text-slate-300" data-label="Fld">{fldTotal ?? '—'}</td>
+                        <td className="px-2 py-1.5 text-right text-emerald-400 font-bold" data-label="MVP">{sh.mvpPoints}</td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="border-t-2 border-slate-700 bg-slate-950/60 font-bold">
+                    <td className="py-1.5 pr-2 text-white" data-label="Season">Career</td>
+                    <td className="px-2 py-1.5 text-slate-400" data-label="Team">{player.careerStats.seasons}s</td>
+                    <td className="px-2 py-1.5 text-right text-white" data-label="Mat">{player.careerStats.matches}</td>
+                    <td className="px-2 py-1.5 text-right text-sky-300" data-label="Runs">{player.careerStats.runs}</td>
+                    <td className="px-2 py-1.5 text-right text-white" data-label="HS">{player.careerStats.highScore}</td>
+                    <td className="px-2 py-1.5 text-right text-slate-200" data-label="4s/6s">{player.careerStats.fours}/{player.careerStats.sixes}</td>
+                    <td className="px-2 py-1.5 text-right text-slate-200" data-label="SR">
+                      {player.careerStats.balls > 0 ? ((player.careerStats.runs / player.careerStats.balls) * 100).toFixed(1) : '0.0'}
+                    </td>
+                    <td className="px-2 py-1.5 text-right text-amber-300" data-label="Wkts">{player.careerStats.wickets}</td>
+                    <td className="px-2 py-1.5 text-right text-slate-200" data-label="BB">
+                      {player.careerStats.bestBowlingWickets > 0 ? `${player.careerStats.bestBowlingWickets}/${player.careerStats.bestBowlingRuns}` : '—'}
+                    </td>
+                    <td className="px-2 py-1.5 text-right text-slate-200" data-label="Econ">
+                      {player.careerStats.ballsBowled > 0 ? (player.careerStats.runsConceded / (player.careerStats.ballsBowled / 6)).toFixed(2) : '—'}
+                    </td>
+                    <td className="px-2 py-1.5 text-right text-slate-200" data-label="Fld">
+                      {player.careerStats.catches + player.careerStats.stumpings + player.careerStats.runOuts}
+                    </td>
+                    <td className="px-2 py-1.5 text-right text-emerald-400" data-label="MVP">{player.careerStats.mvpPoints}</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -394,4 +524,5 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
       </div>
     </div>
   );
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 };

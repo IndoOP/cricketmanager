@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import type { SimWorkerResponse } from './simWorker';
 import {
+  DevelopmentPath,
   DifficultyLevel,
   GameState,
   MatchResult,
@@ -142,6 +143,9 @@ interface GameStore {
   applyCustomPlayerToGame: (player: Player) => void;
   /** Add a brand-new custom player to the live game database (and optionally the user's squad). */
   addCustomPlayerToGame: (player: Player, options?: { addToUserSquad?: boolean }) => void;
+  setPlayerDevelopmentPath: (playerId: string, path: DevelopmentPath) => void;
+  setPlayerMentor: (playerId: string, mentorId: string | null) => void;
+  toggleDomesticLoan: (playerId: string) => void;
   simProgress: { active: boolean; pct: number; label: string } | null;
 }
 
@@ -887,18 +891,34 @@ export const useGameStore = create<GameStore>()(
 
   applyCustomPlayerToGame: (player) => {
     mutateGame(get, set, (draft) => {
-      if (draft.players[player.id]) {
-        draft.players[player.id] = {
-          ...draft.players[player.id],
+      const existing = draft.players[player.id];
+      if (existing) {
+        const updated: Player = {
+          ...existing,
+          name: player.name,
+          age: player.age,
+          nationality: player.nationality,
           role: player.role,
           isOverseas: player.isOverseas,
+          isUncapped: player.isUncapped,
+          battingHand: player.battingHand,
+          bowlingStyle: player.bowlingStyle,
+          archetype: player.archetype,
           basePriceCr: player.basePriceCr,
           batting: { ...player.batting },
           bowling: { ...player.bowling },
           mental: { ...player.mental },
-          fielding: { ...draft.players[player.id].fielding, catching: player.fielding.catching },
-          physical: { ...draft.players[player.id].physical, fitness: player.physical.fitness },
+          fielding: { ...player.fielding },
+          physical: { ...player.physical },
+          hidden: { ...player.hidden },
+          battingProfile: player.battingProfile ? structuredClone(player.battingProfile) : existing.battingProfile,
+          bowlingProfile: player.bowlingProfile ? structuredClone(player.bowlingProfile) : existing.bowlingProfile,
+          tags: player.tags ? structuredClone(player.tags) : existing.tags,
         };
+        updated.baseRatings = undefined;
+        updated.mods = undefined;
+        ensureRatingLayers(updated);
+        draft.players[player.id] = updated;
       }
     });
   },
@@ -956,6 +976,56 @@ export const useGameStore = create<GameStore>()(
         nextPlayer.contract = { teamId: null, salaryCr: 0, yearsRemaining: 0 };
         if (!draft.domesticPoolIds.includes(nextPlayer.id)) draft.domesticPoolIds.push(nextPlayer.id);
         set({ toast: `${nextPlayer.name} added to the player database (free agent).` });
+      }
+    });
+  },
+
+  setPlayerDevelopmentPath: (playerId, path) => {
+    mutateGame(get, set, (draft) => {
+      const p = draft.players[playerId];
+      if (!p) return;
+      if (!p.grooming) {
+        p.grooming = {
+          stage: p.isUncapped ? 'DEVELOPING' : 'BREAKOUT',
+          seasonsTracked: 0,
+          ballsFaced: 0,
+          ballsBowled: 0,
+          matchesPlayed: 0,
+          paceBallsFaced: 0,
+          spinBallsFaced: 0,
+          ppBallsBowled: 0,
+          midBallsBowled: 0,
+          deathBallsBowled: 0,
+          clutchBalls: 0,
+          potentialRealized: 0,
+          lastGrowthDay: draft.clock.day,
+          growthHistory: [],
+          trainingFocusHistory: [],
+          ceilingReached: false,
+        };
+      }
+      p.grooming.developmentPath = path;
+    });
+  },
+
+  setPlayerMentor: (playerId, mentorId) => {
+    mutateGame(get, set, (draft) => {
+      const p = draft.players[playerId];
+      if (!p || !p.grooming) return;
+      p.grooming.mentorId = mentorId;
+    });
+  },
+
+  toggleDomesticLoan: (playerId) => {
+    mutateGame(get, set, (draft) => {
+      const p = draft.players[playerId];
+      if (!p || !p.grooming) return;
+      p.grooming.isOnDomesticLoan = !p.grooming.isOnDomesticLoan;
+      const team = p.contract.teamId ? draft.teams[p.contract.teamId] : null;
+      if (p.grooming.isOnDomesticLoan && team) {
+        team.playingXIIds = team.playingXIIds.filter((id) => id !== playerId);
+        team.batFirstXIIds = team.batFirstXIIds?.filter((id) => id !== playerId);
+        team.bowlFirstXIIds = team.bowlFirstXIIds?.filter((id) => id !== playerId);
       }
     });
   },

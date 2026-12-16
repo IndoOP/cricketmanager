@@ -23,6 +23,7 @@ import {
   Eye,
   Sparkles,
   Download,
+  MoreHorizontal,
 } from 'lucide-react';
 import { NavTab, useGameStore } from '../state/gameStore';
 import { formatGameDate } from '../engine/clock';
@@ -30,6 +31,7 @@ import { StartScreen } from './screens/StartScreen';
 import { PlayerModal } from './components/PlayerModal';
 import { PlayerDatabaseEditorModal } from './components/PlayerDatabaseEditorModal';
 import { ClubCrest, SkeletonCard } from './components/kit';
+import { BottomSheet } from './components/BottomSheet';
 
 const DashboardScreen = lazy(() => import('./screens/DashboardScreen').then((m) => ({ default: m.DashboardScreen })));
 const InboxScreen = lazy(() => import('./screens/InboxScreen').then((m) => ({ default: m.InboxScreen })));
@@ -124,6 +126,7 @@ export default function App() {
   const [cmdQuery, setCmdQuery] = useState('');
   const [reducedMotion, setReducedMotion] = useState(false);
   const [cbSafe, setCbSafe] = useState(false);
+  const [mobileSheet, setMobileSheet] = useState<'more' | 'overflow' | null>(null);
 
   // Sync theme / accessibility classes on <html>
   useEffect(() => {
@@ -224,6 +227,7 @@ export default function App() {
   const unreadCount = game.inbox.filter((m) => !m.isRead).length;
   const injuredCount = userTeam.squadIds.filter((id) => game.players[id]?.injury).length;
   const selectedPlayer = selectedPlayerId ? game.players[selectedPlayerId] : null;
+  const screenTitle = FLAT_NAV.find((item) => item.id === activeTab)?.label ?? 'Manager’s Desk';
 
   const todaysUserMatch = game.fixtures.find(
     (f) => !f.played && f.day === game.clock.day && (f.homeTeamId === userTeam.id || f.awayTeamId === userTeam.id)
@@ -249,7 +253,7 @@ export default function App() {
 
   return (
     <div
-      className={`floodlight-glow flex min-h-screen ${
+      className={`floodlight-glow flex min-h-dvh ${
         theme === 'dark' ? 'bg-[#070B14] text-slate-100' : 'bg-[#FAF6EE] text-slate-900'
       }`}
     >
@@ -331,7 +335,14 @@ export default function App() {
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Broadcast Bar */}
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0D1424]/95 px-4 py-2.5 backdrop-blur">
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0D1424]/95 px-4 py-2.5 pt-safe backdrop-blur lg:hidden">
+          <div className="min-w-0 flex-1 truncate font-display text-lg font-extrabold text-white">{screenTitle}</div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button onClick={handleSmartContinue} disabled={Boolean(isSimmingDays || simProgress?.active)} className="tap active:scale-[0.98] rounded-lg bg-rose-600 px-3 text-xs font-bold text-white focus-visible:ring-2 focus-visible:ring-rose-300">{continueLabel}</button>
+            <button aria-label="More actions" onClick={() => setMobileSheet('overflow')} className="tap active:scale-[0.98] inline-flex items-center justify-center rounded-lg border border-slate-700 text-slate-200 focus-visible:ring-2 focus-visible:ring-rose-300"><MoreHorizontal className="h-5 w-5" /></button>
+          </div>
+        </header>
+        <header className="sticky top-0 z-30 hidden flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0D1424]/95 px-4 py-2.5 backdrop-blur lg:flex">
           <div className="flex flex-wrap items-center gap-2">
             <span className="scorebug-tag bg-slate-800 px-3 py-1 font-display text-xs font-bold uppercase tracking-wider text-white tabular-nums">
               {formatGameDate(game.clock)} • Day {game.clock.day}
@@ -432,22 +443,8 @@ export default function App() {
         </header>
 
         {/* Mobile Section Scroller */}
-        <div className="flex gap-1.5 overflow-x-auto border-b border-slate-800/80 bg-[#0D1424] px-3 py-2 lg:hidden">
-          {FLAT_NAV.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-                activeTab === item.id ? 'bg-rose-600 text-white' : 'bg-slate-900 text-slate-300'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
         {/* Content */}
-        <main className="flex-1 p-4 pb-24 lg:p-5 lg:pb-6 animate-fade-in" key={activeTab}>
+        <main className="min-w-0 flex-1 p-2.5 pb-[calc(64px+env(safe-area-inset-bottom))] sm:p-4 lg:p-5 lg:pb-6 animate-fade-in" key={activeTab}>
           <Suspense fallback={<SkeletonCard />}>
             {activeTab === 'DASHBOARD' && <DashboardScreen />}
             {activeTab === 'INBOX' && <InboxScreen />}
@@ -466,31 +463,67 @@ export default function App() {
       </div>
 
       {/* Mobile Bottom Bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-800 bg-[#0D1424]/95 backdrop-blur lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid h-[calc(56px+env(safe-area-inset-bottom))] grid-cols-5 border-t border-slate-800 bg-[#0D1424]/95 pb-safe backdrop-blur lg:hidden">
         {(
           [
-            ['DASHBOARD', 'Desk', LayoutDashboard],
-            ['MATCH_CENTER', 'Match', Tv],
+            ['DASHBOARD', 'Home', LayoutDashboard],
             ['SQUAD', 'Squad', Users],
-            [game.auction.isActive ? 'AUCTION' : 'STATS', game.auction.isActive ? 'Auction' : 'Stats', game.auction.isActive ? Gavel : BarChart3],
-            ['FIXTURES', 'Table', Calendar],
+            ['MATCH_CENTER', 'Match', Tv],
+            ['AUCTION', 'Auction', Gavel],
+            ['DASHBOARD', 'More', MoreHorizontal],
           ] as [NavTab, string, React.ComponentType<{ className?: string }>][]
         ).map(([id, label, Icon]) => {
-          const active = activeTab === id;
+          const active = label !== 'More' && activeTab === id;
           return (
             <button
-              key={id}
-              onClick={() => setActiveTab(id)}
-              className={`flex flex-col items-center justify-center gap-0.5 py-2 text-xs font-bold ${
-                active ? 'text-rose-400' : 'text-slate-400'
+              key={label}
+              onClick={() => label === 'More' ? setMobileSheet('more') : setActiveTab(id)}
+              className={`tap active:scale-[0.98] flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold focus-visible:ring-2 focus-visible:ring-rose-300 ${
+                (label === 'More' ? mobileSheet === 'more' : active) ? 'text-rose-400' : 'text-slate-400'
               }`}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className="h-5 w-5" />
               <span>{label}</span>
             </button>
           );
         })}
       </nav>
+
+      <BottomSheet open={mobileSheet === 'more'} onClose={() => setMobileSheet(null)} title="More screens">
+        <div className="grid grid-cols-2 gap-2">
+          {(['TACTICS', 'TRAINING', 'SCOUTING', 'STATS', 'FIXTURES', 'FINANCES', 'CLUB', 'INBOX'] as NavTab[]).map((id) => {
+            const item = FLAT_NAV.find((entry) => entry.id === id)!;
+            const Icon = item.icon;
+            return <button key={id} onClick={() => { setActiveTab(id); setMobileSheet(null); }} className="tap active:scale-[0.98] flex items-center gap-2 rounded-xl bg-slate-800/70 px-3 py-2 text-left text-xs font-semibold text-slate-100 focus-visible:ring-2 focus-visible:ring-rose-300"><Icon className="h-4 w-4 shrink-0 text-rose-400" /><span className="truncate">{item.label}</span></button>;
+          })}
+        </div>
+      </BottomSheet>
+      <BottomSheet open={mobileSheet === 'overflow'} onClose={() => setMobileSheet(null)} title="Actions">
+        <div className="grid gap-2">
+          <button onClick={() => { handleAnimatedSimToMatch(); setMobileSheet(null); }} disabled={Boolean(isSimmingDays || simProgress?.active)} className="tap flex items-center gap-2 rounded-xl bg-slate-800 px-3 text-left text-sm font-semibold text-amber-300 disabled:opacity-50"><FastForward className="h-4 w-4" /> Sim to Match</button>
+          <button onClick={() => { saveCurrentGame(); setMobileSheet(null); }} className="tap rounded-xl bg-slate-800 px-3 text-left text-sm text-white">Save</button>
+          <button onClick={() => { const blob = new Blob([JSON.stringify(game, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `ipl_save_${game.saveName.replace(/\s+/g, '_').toLowerCase()}.json`; a.click(); URL.revokeObjectURL(url); setMobileSheet(null); }} className="tap rounded-xl bg-slate-800 px-3 text-left text-sm text-white">Export</button>
+          <button onClick={() => { toggleTheme(); setMobileSheet(null); }} className="tap rounded-xl bg-slate-800 px-3 text-left text-sm text-white">Theme: {theme === 'dark' ? 'Broadcast Night' : 'Day Match'}</button>
+          <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2">
+            <KeyRound className="h-4 w-4 shrink-0 text-slate-500" />
+            <input
+              type="password"
+              placeholder="Secret code..."
+              value={codeInput}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCodeInput(val);
+                if (val.trim().toLowerCase() === 'strangeboots') {
+                  setShowDbEditor(true);
+                  setCodeInput('');
+                  setMobileSheet(null);
+                }
+              }}
+              className="w-full min-w-0 bg-transparent text-sm text-slate-200 placeholder:text-slate-500 focus:outline-none"
+            />
+          </div>
+        </div>
+      </BottomSheet>
 
       {/* Ctrl+K Command Palette */}
       {showCmdPalette && (
@@ -570,7 +603,7 @@ export default function App() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-20 right-4 z-50 rounded-xl border border-rose-500/40 bg-[#0D1424] px-4 py-2.5 text-xs font-semibold text-rose-200 shadow-2xl lg:bottom-5">
+        <div className="fixed left-4 right-4 top-[calc(env(safe-area-inset-top)+12px)] z-50 rounded-xl border border-rose-500/40 bg-[#0D1424] px-4 py-3 text-xs font-semibold text-rose-200 shadow-2xl lg:bottom-5 lg:left-auto lg:right-4 lg:top-auto">
           {toast}
         </div>
       )}

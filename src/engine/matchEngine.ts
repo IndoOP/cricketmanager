@@ -912,6 +912,8 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
     batReviewsLeft: inn.drsReviewsLeft,
     fieldReviewsLeft: inn.fieldReviewsLeft,
     bowlerPlan: inn.bowlerPlan ?? 'NORMAL',
+    isPlayoff: live.stage !== 'LEAGUE',
+    strikerApproachOverride: battingTeam.tactics.battingPlan?.[striker.id]?.approach,
   };
 
   const res = simulateDelivery(env, rng);

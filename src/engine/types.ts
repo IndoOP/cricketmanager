@@ -29,6 +29,29 @@ export type PlayerRole =
 
 export type BatterArchetype = 'ANCHOR' | 'AGGRESSIVE' | 'BALANCED' | 'FINISHER';
 
+export type TagId =
+  | 'BIG_MATCH'
+  | 'SPIN_SMASHER'
+  | 'PACE_BASHER'
+  | 'PP_PRO_BAT'
+  | 'PP_PRO_BOWL'
+  | 'DEATH_PRO_BAT'
+  | 'DEATH_PRO_BOWL'
+  | 'ANCHOR'
+  | 'FINISHER'
+  | 'CHASER'
+  | 'CLUTCH'
+  | 'STRUGGLES_VS_SPIN'
+  | 'STRUGGLES_VS_PACE'
+  | 'CHOKER'
+  | 'INJURY_PRONE';
+
+export interface PlayerTag {
+  id: TagId;
+  level: 1 | 2 | 3;
+  earnedSeason: number;
+}
+
 export interface BattingAttributes {
   vsPace: number;        // 1-99
   vsSpin: number;        // 1-99
@@ -162,9 +185,22 @@ export interface StatBowlingMatchup {
   deathOvers: BowlingMatchupRel;
 }
 
-/** Grooming state for uncapped/prospect players. */
+export type DevelopmentPath =
+  | 'NONE'
+  | 'POWER_HITTER'
+  | 'ANCHOR'
+  | 'DEATH_SPECIALIST'
+  | 'SPIN_HITTER'
+  | 'PP_ENFORCER'
+  | 'ALL_ROUND_CORE';
+
+/** Grooming state for players (prospect stages for uncapped, career arc for all). */
 export interface GroomingState {
   stage: 'PROSPECT' | 'DEVELOPING' | 'BREAKOUT' | 'STAR' | 'RELEASED';
+  careerArc?: 'RISING' | 'PEAK' | 'VETERAN';
+  developmentPath?: DevelopmentPath;
+  mentorId?: string | null;
+  isOnDomesticLoan?: boolean;
   seasonsTracked: number;
   ballsFaced: number;          // total balls faced as batter (pace + spin)
   ballsBowled: number;         // total balls bowled
@@ -267,6 +303,21 @@ export interface PlayerCareerStats extends PlayerSeasonStats {
   momAwards: number;
 }
 
+export interface PlayerSeasonHistoryEntry {
+  seasonNumber: number;
+  teamId: string | null;
+  ovrAtEnd?: number;
+  matches: number;
+  runs: number;
+  balls: number;
+  wickets: number;
+  economy: number;
+  strikeRate: number;
+  mvpPoints: number;
+  stats?: PlayerSeasonStats;
+  partial?: boolean;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -307,6 +358,10 @@ export interface Player {
   statBowlingMatchup?: StatBowlingMatchup;
   /** Grooming state for uncapped/prospect players (tracked across seasons). */
   grooming?: GroomingState;
+  /** Role & situation tags earned from performance/training. */
+  tags?: PlayerTag[];
+  /** Progress (0-100) toward earning/upgrading or shedding tags. */
+  tagProgress?: Partial<Record<TagId, number>>;
   /** Stats-derived or generator-derived base ratings (never includes training/ageing mods). */
   baseRatings?: Record<string, number>;
   /** Signed modifiers from training, growth, and ageing. */
@@ -325,17 +380,7 @@ export interface Player {
     minMatches: number;
     startMatches: number;
   } | null;
-  seasonHistory?: {
-    seasonNumber: number;
-    teamId: string | null;
-    matches: number;
-    runs: number;
-    balls: number;
-    wickets: number;
-    economy: number;
-    strikeRate: number;
-    mvpPoints: number;
-  }[];
+  seasonHistory?: PlayerSeasonHistoryEntry[];
   hallOfFame?: boolean;
   isRetired?: boolean;
   regensFrom?: string;
@@ -404,6 +449,15 @@ export interface ScoutReport {
 export type MatchApproach = 'AGGRESSIVE' | 'BALANCED' | 'ANCHOR';
 export type FieldPreset = 'ATTACKING' | 'BALANCED' | 'DEFENSIVE' | 'DEATH_CONTAIN';
 
+export type BatterPlanRole = 'ANCHOR' | 'ATTACKER' | 'FINISHER' | 'SPIN_HITTER' | 'PP_ENFORCER';
+
+export interface BatterPlanEntry {
+  role: BatterPlanRole;
+  approach: MatchApproach;
+  entryWindow: string;
+  note?: string;
+}
+
 export interface TeamTactics {
   powerplayApproach: MatchApproach;
   middleApproach: MatchApproach;
@@ -419,6 +473,8 @@ export interface TeamTactics {
     middleBowlerIds: string[];
     deathBowlerIds: string[];
   };
+  overPlan?: (string | null)[];
+  battingPlan?: Record<string, BatterPlanEntry>;
 }
 
 export type TrainingFocus =
@@ -426,6 +482,9 @@ export type TrainingFocus =
   | 'BATTING_PACE'
   | 'BATTING_SPIN'
   | 'POWER_HITTING'
+  | 'POWERPLAY_BATTING'
+  | 'DEATH_BATTING'
+  | 'SPIN_HITTING'
   | 'BOWLING_ACCURACY'
   | 'BOWLING_PACE_SEAM'
   | 'BOWLING_SPIN_VARIATIONS'
@@ -938,6 +997,14 @@ export interface SeasonHistoryEntry {
   bestEconomy?: number;
   bestStrikeRatePlayerId?: string;
   bestStrikeRate?: number;
+  standings?: StandingsRow[];
+  playoffResults?: {
+    stage: string;
+    homeTeamId: string;
+    awayTeamId: string;
+    winnerId: string;
+    summary: string;
+  }[];
 }
 
 export interface GameRecords {
