@@ -40,9 +40,9 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
  */
 export const STAT_MODEL = {
   bowlRef: 80,      // effective bowler rating that is "league average" (only for players without stat profiles)
-  wicketBase: 0.062,
-  fourBase: 0.138,
-  sixBase: 0.058,
+  wicketBase: 0.064,
+  fourBase: 0.132,
+  sixBase: 0.055,
   oneBase: 0.26,
   twoBase: 0.062,
   // Phase multipliers: [powerplay, middle, death (>=5 wickets in hand), death (<5 in hand)]

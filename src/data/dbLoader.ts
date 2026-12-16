@@ -18,8 +18,8 @@ import {
 } from '../engine/types';
 import { createEmptySeasonStats, getPlayerOverall, isBowlerOption } from '../engine/playerUtils';
 import { deriveCareerStatsFromAttributes, syncPlayerRatingsFromCareerStats } from '../engine/statsRatingEngine';
-import { attachBattingProfile, RawStatsEntry } from '../engine/battingStats';
-import { attachBowlingProfile, RawBowlingStatsEntry } from '../engine/bowlingStats';
+import { attachBattingProfile, computeStatMatchup, RawStatsEntry } from '../engine/battingStats';
+import { attachBowlingProfile, computeStatBowlingMatchup, RawBowlingStatsEntry } from '../engine/bowlingStats';
 import { evaluatePlayerTags } from '../engine/tags';
 
 export interface DatabasePack {
@@ -292,23 +292,27 @@ function buildRealPlayer(
     if (fixed.bowlingProfile) template.bowlingProfile = structuredClone(fixed.bowlingProfile);
   }
 
-  const hasCustomOverride = Boolean(customMap[lookupKey] ?? customMap[spec.name]);
+  const customOverride = customMap[lookupKey] ?? customMap[spec.name];
+  const hasCustomOverride = Boolean(customOverride);
 
   const rawBatStats = BAT_STATS_BY_KEY.get(lookupKey) ?? BAT_STATS_BY_NAME.get(spec.name);
 
-  if (fixed?.careerStats) {
+  if (customOverride?.careerStats) {
     // Custom career stats edited via "strangeboots" drive both stats & ratings
     syncPlayerRatingsFromCareerStats(template);
+  } else if (template.battingProfile) {
+    // Full database v2 already carries battingProfile + calibrated ratings
+    template.statMatchup = computeStatMatchup(template);
   } else if (rawBatStats) {
     // Stats-first: batting ratings + engine matchup come from the real pace/spin splits.
     // A hand edit from the database editor is kept as an offset on top of the stat-derived base.
-    attachBattingProfile(template, rawBatStats, hasCustomOverride);
+    attachBattingProfile(template, rawBatStats, hasCustomOverride || Boolean(fixed?.batting));
   } else {
     // No real stats (generated youth / unknown names): legacy attribute-based fallback.
     if (template.careerStats.matches === 0) {
       template.careerStats = deriveCareerStatsFromAttributes(template, rng);
     }
-    if (!hasCustomOverride) {
+    if (!hasCustomOverride && !fixed?.batting) {
       syncPlayerRatingsFromCareerStats(template);
     }
   }
@@ -316,9 +320,11 @@ function buildRealPlayer(
   // Bowling stats-first: real phase splits drive bowling ratings + match engine.
   const isBowler = isBowlerOption(template);
   const rawBowlStats = isBowler ? (BOWL_STATS_BY_KEY.get(lookupKey) ?? BOWL_STATS_BY_NAME.get(spec.name)) : undefined;
-  if (rawBowlStats) {
-    attachBowlingProfile(template, rawBowlStats, hasCustomOverride);
-  } else if (isBowler && !rawBatStats && !hasCustomOverride) {
+  if (template.bowlingProfile) {
+    template.statBowlingMatchup = computeStatBowlingMatchup(template);
+  } else if (rawBowlStats) {
+    attachBowlingProfile(template, rawBowlStats, hasCustomOverride || Boolean(fixed?.bowling));
+  } else if (isBowler && !rawBatStats && !hasCustomOverride && !fixed?.bowling) {
     // Bowler without real splits: legacy attribute-based fallback already applied via syncPlayerRatingsFromCareerStats.
   }
 
