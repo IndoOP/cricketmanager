@@ -2,9 +2,7 @@ import teamsRaw from './teams.json';
 import venuesRaw from './venues.json';
 import squads2027Raw from './ipl2027_squads.json';
 import auctionPool2027Raw from './ipl2027_auction_pool.json';
-import ratings2027Raw from './ipl2027_ratings.json';
-import batStats2027Raw from './ipl2027_vs_pace_spin_stats.json';
-import bowlStats2027Raw from './ipl2027_bowling_stats.json';
+import fullDb2027Raw from '../../ipl2027_full_database.json';
 import { generatePlayer, generateTeamScouts, generateTeamStaff } from './playerGenerator';
 import { SeededRNG } from '../engine/rng';
 import {
@@ -17,9 +15,9 @@ import {
   Venue,
 } from '../engine/types';
 import { createEmptySeasonStats, getPlayerOverall, isBowlerOption } from '../engine/playerUtils';
-import { deriveCareerStatsFromAttributes, syncPlayerRatingsFromCareerStats } from '../engine/statsRatingEngine';
-import { attachBattingProfile, computeStatMatchup, RawStatsEntry } from '../engine/battingStats';
-import { attachBowlingProfile, computeStatBowlingMatchup, RawBowlingStatsEntry } from '../engine/bowlingStats';
+import { anchorRatingsToCurrent, deriveCareerStatsFromAttributes, syncPlayerRatingsFromCareerStats } from '../engine/statsRatingEngine';
+import { computeStatMatchup } from '../engine/battingStats';
+import { computeStatBowlingMatchup } from '../engine/bowlingStats';
 import { evaluatePlayerTags } from '../engine/tags';
 
 export interface DatabasePack {
@@ -115,10 +113,18 @@ export function playerToFixedEntry(p: Player): FixedRatingEntry {
     hidden: { ...p.hidden },
     fatigue: p.fatigue,
     careerStats: { ...p.careerStats },
-    battingProfile: p.battingProfile ? structuredClone(p.battingProfile) : undefined,
-    bowlingProfile: p.bowlingProfile ? structuredClone(p.bowlingProfile) : undefined,
+    // `live` counters belong to one running game; a database entry must start clean.
+    battingProfile: p.battingProfile ? withCleanLive(structuredClone(p.battingProfile)) : undefined,
+    bowlingProfile: p.bowlingProfile ? withCleanLive(structuredClone(p.bowlingProfile)) : undefined,
     tags: p.tags ? structuredClone(p.tags) : undefined,
   };
+}
+
+function withCleanLive<T extends { live: any }>(profile: T): T {
+  const zero = (o: any): any =>
+    Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v && typeof v === 'object' ? zero(v) : 0]));
+  profile.live = zero(profile.live);
+  return profile;
 }
 
 export function validateAndParseCustomDb(
@@ -195,29 +201,46 @@ export function clearCustomRatingsMap(): void {
   }
 }
 
-const RATINGS_BY_KEY = new Map<string, FixedRatingEntry>();
-const RATINGS_BY_NAME = new Map<string, FixedRatingEntry>();
-for (const r of ratings2027Raw.players as FixedRatingEntry[]) {
+// Single source of truth: ipl2027_full_database.json (ratings + batting splits + bowling splits).
+const FULL_DB_BY_KEY = new Map<string, FixedRatingEntry>();
+const FULL_DB_BY_NAME = new Map<string, FixedRatingEntry>();
+for (const r of (fullDb2027Raw as unknown as { players: FixedRatingEntry[] }).players) {
   if (r.ratingMode === 'fixed') {
-    RATINGS_BY_KEY.set(r.key, r);
-    RATINGS_BY_NAME.set(r.name, r);
+    FULL_DB_BY_KEY.set(r.key, r);
+    if (!FULL_DB_BY_NAME.has(r.name)) FULL_DB_BY_NAME.set(r.name, r);
   }
 }
 
-// Real career batting splits vs pace / vs spin: the source of truth for batting.
-const BAT_STATS_BY_KEY = new Map<string, RawStatsEntry>();
-const BAT_STATS_BY_NAME = new Map<string, RawStatsEntry>();
-for (const r of batStats2027Raw.players as unknown as RawStatsEntry[]) {
-  BAT_STATS_BY_KEY.set(r.key, r);
-  BAT_STATS_BY_NAME.set(r.name, r);
+/** Merge a user's saved edit over the shipped entry (saved fields win, missing ones fall back). */
+function mergeEntries(base: FixedRatingEntry | undefined, custom: FixedRatingEntry | undefined): FixedRatingEntry | undefined {
+  if (!base) return custom;
+  if (!custom) return base;
+  const merged: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(custom)) if (v !== undefined) merged[k] = v;
+  return merged as unknown as FixedRatingEntry;
 }
 
-// Real career bowling splits by phase: the source of truth for bowling.
-const BOWL_STATS_BY_KEY = new Map<string, RawBowlingStatsEntry>();
-const BOWL_STATS_BY_NAME = new Map<string, RawBowlingStatsEntry>();
-for (const r of bowlStats2027Raw.players as unknown as RawBowlingStatsEntry[]) {
-  BOWL_STATS_BY_KEY.set(r.key, r);
-  BOWL_STATS_BY_NAME.set(r.name, r);
+export function applyFixedEntry(template: Player, fixed: FixedRatingEntry): void {
+  if (fixed.name) template.name = fixed.name;
+  if (fixed.age !== undefined) template.age = fixed.age;
+  if (fixed.nationality) template.nationality = fixed.nationality;
+  if (fixed.role) template.role = fixed.role;
+  if (fixed.isOverseas !== undefined) template.isOverseas = fixed.isOverseas;
+  if (fixed.isUncapped !== undefined) template.isUncapped = fixed.isUncapped;
+  if (fixed.battingHand) template.battingHand = fixed.battingHand;
+  if (fixed.bowlingStyle) template.bowlingStyle = fixed.bowlingStyle;
+  if (fixed.archetype) template.archetype = fixed.archetype;
+  if (fixed.basePriceCr !== undefined) template.basePriceCr = fixed.basePriceCr;
+  if (fixed.batting) template.batting = { ...fixed.batting };
+  if (fixed.bowling) template.bowling = { ...fixed.bowling };
+  if (fixed.mental) template.mental = { ...fixed.mental };
+  if (fixed.fielding) template.fielding = { ...template.fielding, ...fixed.fielding };
+  if (fixed.physical) template.physical = { ...template.physical, ...fixed.physical };
+  if (fixed.hidden) template.hidden = { ...template.hidden, ...fixed.hidden };
+  if (fixed.fatigue !== undefined) template.fatigue = fixed.fatigue;
+  if (fixed.careerStats) template.careerStats = { ...template.careerStats, ...fixed.careerStats };
+  if (fixed.battingProfile) template.battingProfile = structuredClone(fixed.battingProfile);
+  if (fixed.bowlingProfile) template.bowlingProfile = structuredClone(fixed.bowlingProfile);
 }
 
 function buildRealPlayer(
@@ -237,7 +260,8 @@ function buildRealPlayer(
     auctionSet?: Player['auctionSet'];
     tier: 'MARQUEE' | 'STARTER' | 'SQUAD' | 'DOMESTIC';
     teamId: string | null;
-  }
+  },
+  customMap: Record<string, FixedRatingEntry> = {},
 ): Player {
   // Generate calibrated attributes for the role & tier, then overlay real metadata
   const template = generatePlayer(rng, id, {
@@ -262,70 +286,26 @@ function buildRealPlayer(
   };
   template.seasonStats = createEmptySeasonStats();
 
-  // Apply custom localStorage overrides first, then hand-calibrated real-world ratings
-  const customMap = loadCustomRatingsMap();
   const lookupKey = spec.teamId ? `${spec.teamId}:${spec.name}` : id;
-  const fixed =
-    customMap[lookupKey] ??
-    customMap[spec.name] ??
-    RATINGS_BY_KEY.get(lookupKey) ??
-    RATINGS_BY_NAME.get(spec.name);
+  const fileEntry = FULL_DB_BY_KEY.get(lookupKey) ?? FULL_DB_BY_NAME.get(spec.name);
+  const customEntry = customMap[lookupKey] ?? customMap[spec.name];
+  const fixed = mergeEntries(fileEntry, customEntry);
+  if (fixed) applyFixedEntry(template, fixed);
+
   if (fixed) {
-    if (fixed.age !== undefined) template.age = fixed.age;
-    if (fixed.nationality) template.nationality = fixed.nationality;
-    if (fixed.role) template.role = fixed.role;
-    if (fixed.isOverseas !== undefined) template.isOverseas = fixed.isOverseas;
-    if (fixed.isUncapped !== undefined) template.isUncapped = fixed.isUncapped;
-    if (fixed.battingHand) template.battingHand = fixed.battingHand;
-    if (fixed.bowlingStyle) template.bowlingStyle = fixed.bowlingStyle;
-    if (fixed.archetype) template.archetype = fixed.archetype;
-    if (fixed.basePriceCr !== undefined) template.basePriceCr = fixed.basePriceCr;
-    if (fixed.batting) template.batting = { ...fixed.batting };
-    if (fixed.bowling) template.bowling = { ...fixed.bowling };
-    if (fixed.mental) template.mental = { ...fixed.mental };
-    if (fixed.fielding) template.fielding = { ...template.fielding, ...fixed.fielding };
-    if (fixed.physical) template.physical = { ...template.physical, ...fixed.physical };
-    if (fixed.hidden) template.hidden = { ...template.hidden, ...fixed.hidden };
-    if (fixed.fatigue !== undefined) template.fatigue = fixed.fatigue;
-    if (fixed.careerStats) template.careerStats = { ...template.careerStats, ...fixed.careerStats };
-    if (fixed.battingProfile) template.battingProfile = structuredClone(fixed.battingProfile);
-    if (fixed.bowlingProfile) template.bowlingProfile = structuredClone(fixed.bowlingProfile);
-  }
-
-  const customOverride = customMap[lookupKey] ?? customMap[spec.name];
-  const hasCustomOverride = Boolean(customOverride);
-
-  const rawBatStats = BAT_STATS_BY_KEY.get(lookupKey) ?? BAT_STATS_BY_NAME.get(spec.name);
-
-  if (customOverride?.careerStats) {
-    // Custom career stats edited via "strangeboots" drive both stats & ratings
-    syncPlayerRatingsFromCareerStats(template);
-  } else if (template.battingProfile) {
-    // Full database v2 already carries battingProfile + calibrated ratings
+    // Profiles always start a new game with empty live counters.
+    if (template.battingProfile) withCleanLive(template.battingProfile);
+    if (template.bowlingProfile) withCleanLive(template.bowlingProfile);
     template.statMatchup = computeStatMatchup(template);
-  } else if (rawBatStats) {
-    // Stats-first: batting ratings + engine matchup come from the real pace/spin splits.
-    // A hand edit from the database editor is kept as an offset on top of the stat-derived base.
-    attachBattingProfile(template, rawBatStats, hasCustomOverride || Boolean(fixed?.batting));
+    if (template.bowlingProfile) template.statBowlingMatchup = computeStatBowlingMatchup(template);
+    // The file's ratings are authoritative. Anchor them so post-match stat refreshes keep them.
+    anchorRatingsToCurrent(template);
   } else {
-    // No real stats (generated youth / unknown names): legacy attribute-based fallback.
+    // Not in the database (should be rare): attribute-based fallback.
     if (template.careerStats.matches === 0) {
       template.careerStats = deriveCareerStatsFromAttributes(template, rng);
     }
-    if (!hasCustomOverride && !fixed?.batting) {
-      syncPlayerRatingsFromCareerStats(template);
-    }
-  }
-
-  // Bowling stats-first: real phase splits drive bowling ratings + match engine.
-  const isBowler = isBowlerOption(template);
-  const rawBowlStats = isBowler ? (BOWL_STATS_BY_KEY.get(lookupKey) ?? BOWL_STATS_BY_NAME.get(spec.name)) : undefined;
-  if (template.bowlingProfile) {
-    template.statBowlingMatchup = computeStatBowlingMatchup(template);
-  } else if (rawBowlStats) {
-    attachBowlingProfile(template, rawBowlStats, hasCustomOverride || Boolean(fixed?.bowling));
-  } else if (isBowler && !rawBatStats && !hasCustomOverride && !fixed?.bowling) {
-    // Bowler without real splits: legacy attribute-based fallback already applied via syncPlayerRatingsFromCareerStats.
+    syncPlayerRatingsFromCareerStats(template);
   }
 
   // Grooming state for uncapped / prospect players.
@@ -472,6 +452,7 @@ export function createInitialDatabase(rng: SeededRNG, userTeamId: string): {
   const teams: Record<string, Team> = {};
   const players: Record<string, Player> = {};
   const usedNames = new Set<string>();
+  const customMap = loadCustomRatingsMap(); // read once per database build
 
   const squadsMap = squads2027Raw.teams as Record<
     string,
@@ -579,7 +560,7 @@ export function createInitialDatabase(rng: SeededRNG, userTeamId: string): {
           basePriceCr: salary >= 10 ? 2.0 : salary >= 3 ? 1.0 : 0.3,
           tier,
           teamId: team.id,
-        });
+        }, customMap);
         usedNames.add(rp.name);
         players[pid] = player;
         team.squadIds.push(pid);
@@ -619,7 +600,7 @@ export function createInitialDatabase(rng: SeededRNG, userTeamId: string): {
       auctionSet: mappedSet,
       tier,
       teamId: null,
-    });
+    }, customMap);
     usedNames.add(ap.name);
     players[ap.id] = player;
     domesticPoolIds.push(ap.id);
@@ -632,6 +613,17 @@ export function createInitialDatabase(rng: SeededRNG, userTeamId: string): {
       tier: i < 50 ? 'DOMESTIC' : 'YOUTH',
       usedNames,
     });
+    const youthEntry = mergeEntries(FULL_DB_BY_KEY.get(pid), customMap[pid]);
+    if (youthEntry) {
+      // Generation above still ran (keeps the RNG stream stable); the file's values win.
+      applyFixedEntry(player, youthEntry);
+      if (player.battingProfile) withCleanLive(player.battingProfile);
+      if (player.bowlingProfile) withCleanLive(player.bowlingProfile);
+      if (player.battingProfile) player.statMatchup = computeStatMatchup(player);
+      if (player.bowlingProfile) player.statBowlingMatchup = computeStatBowlingMatchup(player);
+      anchorRatingsToCurrent(player);
+      if (youthEntry.tags) player.tags = structuredClone(youthEntry.tags);
+    }
     players[pid] = player;
     domesticPoolIds.push(pid);
   }

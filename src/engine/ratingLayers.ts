@@ -109,7 +109,8 @@ export function recomputeRatings(p: Player): void {
 export function addModifier(p: Player, key: string, amount: number): number {
   ensureRatingLayers(p);
   const prev = p.mods![key] ?? 0;
-  const next = clamp(Math.round(prev + amount), MOD_LIMITS.min, MOD_LIMITS.max);
+  // Database calibration offsets can exceed the training limits; never yank them back to the limit.
+  const next = clamp(Math.round(prev + amount), Math.min(MOD_LIMITS.min, prev), Math.max(MOD_LIMITS.max, prev));
   p.mods![key] = next;
   recomputeRatings(p);
   return next - prev;

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Download,
@@ -81,6 +81,15 @@ const PAGE_SIZE = 50;
 
 function clampRating(v: number): number {
   return Math.max(1, Math.min(99, Math.round(v)));
+}
+
+/** Cheap signature of everything the editor can change (used to detect unsaved edits). */
+function editSignature(p: Player): string {
+  return JSON.stringify([
+    p.name, p.age, p.nationality, p.role, p.isOverseas, p.isUncapped, p.battingHand,
+    p.bowlingStyle, p.archetype, p.basePriceCr, p.batting, p.bowling, p.mental,
+    p.fielding, p.physical, p.hidden, p.tags,
+  ]);
 }
 
 function defaultBowlingStyleForRole(role: PlayerRole): BowlingStyle {
@@ -178,6 +187,56 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
   const [copySourceId, setCopySourceId] = useState<string>('');
 
   const [customCount, setCustomCount] = useState<number>(() => Object.keys(loadCustomRatingsMap()).length);
+
+  // ---- Auto-save: every edit goes to local memory (and the running game) without a click ----
+  const lastSavedSig = useRef<Record<string, string> | null>(null);
+  if (lastSavedSig.current === null) {
+    const init: Record<string, string> = {};
+    for (const [id, pl] of Object.entries(initialSnapshot)) init[id] = editSignature(pl);
+    lastSavedSig.current = init;
+  }
+  const latestPlayers = useRef(playersMap);
+  latestPlayers.current = playersMap;
+  const onApplyRef = useRef(onApplyToActiveGame);
+  onApplyRef.current = onApplyToActiveGame;
+  const [autoSaveState, setAutoSaveState] = useState<'idle' | 'saved'>('idle');
+
+  const flushAutoSave = React.useCallback((): number => {
+    const saved = lastSavedSig.current!;
+    let customMap: Record<string, ReturnType<typeof playerToFixedEntry>> | null = null;
+    let n = 0;
+    for (const pl of Object.values(latestPlayers.current)) {
+      if (pl.isRetired) continue;
+      const sig = editSignature(pl);
+      if (saved[pl.id] === sig) continue;
+      customMap ??= loadCustomRatingsMap();
+      const entry = playerToFixedEntry(pl);
+      customMap[entry.key] = entry;
+      customMap[pl.name] = entry;
+      onApplyRef.current?.(structuredClone(pl));
+      saved[pl.id] = sig;
+      n++;
+    }
+    if (customMap && n > 0) {
+      saveCustomRatingsMap(customMap);
+      setCustomCount(Object.keys(customMap).length);
+    }
+    return n;
+  }, []);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const n = flushAutoSave();
+      if (n > 0) {
+        setAutoSaveState('saved');
+        setStatusMsg(`Auto-saved ${n} player${n === 1 ? '' : 's'} to local memory & applied to active game.`);
+      }
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [playersMap, flushAutoSave]);
+
+  // Never lose the last edit when the modal closes.
+  useEffect(() => () => { flushAutoSave(); }, [flushAutoSave]);
 
   // Dynamic team filter options built from data
   const teamOptions = useMemo(() => {
@@ -296,6 +355,7 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
     saveCustomRatingsMap(customMap);
     setCustomCount(Object.keys(customMap).length);
     onApplyToActiveGame?.(structuredClone(selected));
+    lastSavedSig.current![selected.id] = editSignature(selected);
     setStatusMsg(`Saved ${selected.name} (all fields) to local memory & applied to active game.`);
   };
 
@@ -465,6 +525,9 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
     const fresh = activePlayers
       ? structuredClone(activePlayers)
       : createInitialDatabase(new SeededRNG(2027), 'team_mi').players;
+    const freshSigs: Record<string, string> = {};
+    for (const [id, pl] of Object.entries(fresh)) freshSigs[id] = editSignature(pl);
+    lastSavedSig.current = freshSigs; // so auto-save doesn't immediately re-save the reset values
     setPlayersMap(fresh);
     setUndoStack([]);
     setRedoStack([]);
@@ -527,6 +590,7 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
       setCustomCount(Object.keys(customMap).length);
     }
 
+    lastSavedSig.current![newPlayer.id] = editSignature(newPlayer);
     setPlayersMap((prev) => ({ ...prev, [newPlayer.id]: newPlayer }));
     setSelectedId(newPlayer.id);
     setShowAddSheet(false);
@@ -611,7 +675,7 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
             <div className="min-w-0">
               <h2 className="truncate text-sm sm:text-base font-black text-white">Player Database Editor</h2>
               <p className="truncate text-[11px] text-slate-400">
-                {customCount} saved overrides • v{CUSTOM_DB_FORMAT_VERSION}
+                {customCount} saved overrides • auto-saving • v{CUSTOM_DB_FORMAT_VERSION}
               </p>
             </div>
           </div>
@@ -928,7 +992,7 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
                       onClick={handleSavePlayerToLocal}
                       className="tap inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
                     >
-                      <Save className="h-3.5 w-3.5" /> Save to Local Memory
+                      <Save className="h-3.5 w-3.5" /> {autoSaveState === 'saved' ? 'Auto-saved ✓' : 'Auto-save on'}
                     </button>
                   </div>
                 </div>

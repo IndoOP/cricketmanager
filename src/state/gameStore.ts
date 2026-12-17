@@ -22,7 +22,7 @@ import {
 import { SeededRNG } from '../engine/rng';
 import { LiveMatchState, prepareTeamForMatch, simulateMatch, venueMatchesPlayed } from '../engine/matchEngine';
 import { recomputePurse } from '../engine/playerUtils';
-import { ensureRatingLayers } from '../engine/ratingLayers';
+import { ALL_RATING_KEYS, ensureRatingLayers, getPlayerAttr, recomputeRatings } from '../engine/ratingLayers';
 import { autoPickPlayingXI } from '../data/dbLoader';
 import {
   fastForwardAuction,
@@ -893,6 +893,8 @@ export const useGameStore = create<GameStore>()(
     mutateGame(get, set, (draft) => {
       const existing = draft.players[player.id];
       if (existing) {
+        ensureRatingLayers(existing);
+        const baseRatings = { ...(existing.baseRatings ?? {}) };
         const updated: Player = {
           ...existing,
           name: player.name,
@@ -911,13 +913,28 @@ export const useGameStore = create<GameStore>()(
           fielding: { ...player.fielding },
           physical: { ...player.physical },
           hidden: { ...player.hidden },
-          battingProfile: player.battingProfile ? structuredClone(player.battingProfile) : existing.battingProfile,
-          bowlingProfile: player.bowlingProfile ? structuredClone(player.bowlingProfile) : existing.bowlingProfile,
+          // Keep the game's own live counters; the editor's copy may be older.
+          battingProfile: player.battingProfile
+            ? { ...structuredClone(player.battingProfile), live: existing.battingProfile?.live ?? player.battingProfile.live }
+            : existing.battingProfile,
+          bowlingProfile: player.bowlingProfile
+            ? { ...structuredClone(player.bowlingProfile), live: existing.bowlingProfile?.live ?? player.bowlingProfile.live }
+            : existing.bowlingProfile,
           tags: player.tags ? structuredClone(player.tags) : existing.tags,
         };
-        updated.baseRatings = undefined;
-        updated.mods = undefined;
-        ensureRatingLayers(updated);
+        // Store edits as mods relative to baseRatings so post-match stat refreshes never overwrite them
+        const mods: Record<string, number> = { ...(existing.mods ?? {}) };
+        for (const key of ALL_RATING_KEYS) {
+          const baseVal = baseRatings[key] ?? getPlayerAttr(updated, key);
+          baseRatings[key] = baseVal;
+          const targetVal = getPlayerAttr(updated, key);
+          const diff = Math.round(targetVal - baseVal);
+          if (diff !== 0) mods[key] = diff;
+          else delete mods[key];
+        }
+        updated.baseRatings = baseRatings;
+        updated.mods = mods;
+        recomputeRatings(updated);
         draft.players[player.id] = updated;
       }
     });

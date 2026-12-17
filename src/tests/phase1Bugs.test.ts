@@ -47,17 +47,18 @@ describe('Phase 1.1: Rating modifier layering', () => {
     const p = Object.values(state.players).find((pl) => pl.battingProfile)!;
     ensureRatingLayers(p);
     const basePace = p.baseRatings!['batting.vsPace'];
+    const modBefore = p.mods!['batting.vsPace'] ?? 0; // database calibration offset
 
     addModifier(p, 'batting.vsPace', 3);
-    expect(p.mods!['batting.vsPace']).toBe(3);
-    expect(p.batting.vsPace).toBe(Math.min(99, basePace + 3));
+    expect(p.mods!['batting.vsPace']).toBe(modBefore + 3);
+    expect(p.batting.vsPace).toBe(Math.min(99, basePace + modBefore + 3));
 
     for (let i = 0; i < 50; i++) {
       syncPlayerRatingsFromCareerStats(p);
     }
 
-    expect(p.mods!['batting.vsPace']).toBe(3);
-    expect(p.batting.vsPace).toBe(Math.min(99, basePace + 3));
+    expect(p.mods!['batting.vsPace']).toBe(modBefore + 3);
+    expect(p.batting.vsPace).toBe(Math.min(99, p.baseRatings!['batting.vsPace'] + modBefore + 3));
   });
 
   it('migrateGameState converts legacy v2 trainingDeltas to mods and baseRatings', () => {
@@ -150,6 +151,8 @@ describe('Phase 1.4: Purse adjustments survive recomputes', () => {
     const miOut = mi.squadIds.find((id) => !mi.playingXIIds.includes(id)) ?? mi.squadIds[mi.squadIds.length - 1];
     const cskOut = csk.squadIds.find((id) => !csk.playingXIIds.includes(id)) ?? csk.squadIds[csk.squadIds.length - 1];
 
+    mi.finances.purseAdjustmentCr = (mi.finances.purseAdjustmentCr ?? 0) + 20; // real 2027 purses are tiny
+    recomputePurse(mi);
     const miBeforePurse = mi.finances.purseRemainingCr;
     const miSalaryDiff = state.players[miOut].contract.salaryCr - state.players[cskOut].contract.salaryCr;
     const cashCr = 1.5;
@@ -184,6 +187,7 @@ describe('Phase 1.5: Custom player contract and caps', () => {
       state.players[removed].contract.teamId = null;
     }
     mi.finances.playerWagesCr = Number(mi.squadIds.reduce((s, id) => s + state.players[id].contract.salaryCr, 0).toFixed(2));
+    mi.finances.purseAdjustmentCr = (mi.finances.purseAdjustmentCr ?? 0) + 20; // real 2027 purses are tiny
     recomputePurse(mi);
 
     useGameStore.getState().loadGameState(state);

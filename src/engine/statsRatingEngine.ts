@@ -3,7 +3,7 @@ import { Player, PlayerCareerStats } from './types';
 import { isBowlerOption, isSpinStyle } from './playerUtils';
 import { refreshBattingFromStats } from './battingStats';
 import { refreshBowlingFromStats } from './bowlingStats';
-import { ensureRatingLayers, recomputeRatings, setBaseRating } from './ratingLayers';
+import { ALL_RATING_KEYS, ensureRatingLayers, getPlayerAttr, recomputeRatings, setBaseRating } from './ratingLayers';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(v)));
@@ -254,4 +254,37 @@ export function syncPlayerRatingsFromCareerStats(p: Player): void {
   }
 
   recomputeRatings(p);
+}
+
+/**
+ * Makes the player's CURRENT visible ratings permanent across post-match stat refreshes.
+ *
+ * Every match re-derives `baseRatings` from stats (see syncPlayerRatingsFromCareerStats). If the
+ * visible ratings came from a hand-calibrated database/editor, the first refresh would silently
+ * replace them with the stat-derived numbers (ratings "drop after one match", edits vanish).
+ * Here we run that same refresh once, then store the gap between the database values and the
+ * stat-derived base as `mods`, so base + mods == database values now AND after every later refresh.
+ */
+export function anchorRatingsToCurrent(p: Player): void {
+  const target: Record<string, number> = {};
+  for (const key of ALL_RATING_KEYS) target[key] = getPlayerAttr(p, key);
+
+  p.baseRatings = undefined;
+  p.mods = undefined;
+  ensureRatingLayers(p); // base := visible values, mods := {}
+
+  // Probe what the first post-match refresh will produce (it needs matches >= 1 to touch fielding/mental).
+  const cs = p.careerStats;
+  const origMatches = cs.matches;
+  if (cs.matches <= 0) cs.matches = 1;
+  syncPlayerRatingsFromCareerStats(p);
+  cs.matches = origMatches;
+
+  const mods: Record<string, number> = {};
+  for (const key of ALL_RATING_KEYS) {
+    const diff = Math.round(target[key] - (p.baseRatings![key] ?? target[key]));
+    if (diff !== 0) mods[key] = diff;
+  }
+  p.mods = mods;
+  recomputeRatings(p); // visible == target again
 }
