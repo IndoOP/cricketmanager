@@ -102,8 +102,10 @@ describe('trade engine fairness', () => {
 });
 
 describe('ai trade offers', () => {
-  it('generates only fair pending offers, once per season', () => {
+  it('generates only fair pending offers, rate-limited by a cooldown', () => {
     const state = freshState();
+    state.auction.isActive = false;
+    state.tradeWindowOpen = true;
     state.clock.day = 7; // pre-season
     state.clock.phase = 'PRE_SEASON';
 
@@ -111,12 +113,14 @@ describe('ai trade offers', () => {
     // guard: class export check
     expect(state.aiTradeOffersSeason).toBe(state.clock.seasonNumber);
 
-    // Re-run: idempotent within a season.
+    // Re-run on the same day: cooldown blocks a second round.
     const again = generateAiTradeOffers(state, new SeededRNG(2));
     expect(again.length).toBe(0);
 
     const rng = new SeededRNG(3);
     const fresh = freshState();
+    fresh.auction.isActive = false;
+    fresh.tradeWindowOpen = true;
     fresh.clock.day = 7;
     fresh.clock.phase = 'PRE_SEASON';
     const offers = generateAiTradeOffers(fresh, rng);

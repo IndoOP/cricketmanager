@@ -1,7 +1,7 @@
 import { AuctionState, DifficultyLevel, GameState, Player, Team } from './types';
 import { SeededRNG } from './rng';
 import { DIFFICULTY_MODIFIERS, getPlayerOverall, isBowlerOption, recomputePurse } from './playerUtils';
-import { stableNormal } from './scoutingEngine';
+import { stableNormal, syncFreeAgentPool } from './scoutingEngine';
 import { autoPickPlayingXI } from '../data/dbLoader';
 import { gameEvents } from './eventBus';
 
@@ -438,6 +438,11 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
       recomputePurse(team);
       auction.rtmRemainingByTeam[team.id] = Math.max(0, 5 - team.squadIds.length);
     } else {
+      // MINI: players kept past an expired contract are re-signed on their current salary.
+      for (const pid of team.squadIds) {
+        const p = state.players[pid];
+        if (p && p.contract.yearsRemaining <= 0) p.contract.yearsRemaining = 2;
+      }
       team.finances.playerWagesCr = Number(Math.max(0, team.finances.playerWagesCr - releasedSalary).toFixed(2));
       recomputePurse(team);
     }
@@ -972,4 +977,7 @@ export function completeAuction(state: GameState): void {
     )} Cr remaining in the purse. Average squad OVR: ${avgOvr}.`,
     isRead: false,
   });
+
+  // Unsold / released players must stay discoverable as free agents.
+  syncFreeAgentPool(state);
 }

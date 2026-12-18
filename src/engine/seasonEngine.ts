@@ -18,10 +18,11 @@ import { simulateMatch, venueMatchesPlayed } from './matchEngine';
 import { phaseOf } from './ballModel';
 import { applyPostMatchCondition, ensureGroomingState, processDailyTeamCondition, processMonthlyDevelopment, processOffSeasonProgression } from './trainingEngine';
 import { evaluatePlayerTags } from './tags';
-import { generateYouthIntake, processDailyScouting } from './scoutingEngine';
+import { generateYouthIntake, processDailyScouting, syncFreeAgentPool } from './scoutingEngine';
 import { fastForwardAuction, prepareRetentionPhase } from './auctionEngine';
 import { createEmptySeasonStats } from './playerUtils';
-import { generateAiTradeOffers, autoRespondAiOffers, assignAiTrainingPlans } from './tradeEngine';
+import { processPlayerMoves } from './playerMoveEngine';
+import { generateAiTradeOffers, autoRespondAiOffers, assignAiTrainingPlans, expireStaleTradeOffers } from './tradeEngine';
 import { gameEvents } from './eventBus';
 import { computeSeasonAwards, evaluateAchievements } from './legacyEngine';
 import { pickContextualPressQuestion } from './pressPool';
@@ -774,12 +775,12 @@ export function advanceSingleDay(state: GameState, autoSimUserMatch = false): {
 
   // AI trade window activity: auto-respond to offers addressed to AI teams each day,
   // and generate fresh fair offers once per season at the start of pre-season.
+  expireStaleTradeOffers(state);
   if (state.tradeWindowOpen) {
     autoRespondAiOffers(state, rng);
-    if (state.clock.day === SEASON_SCHEDULE.PRE_SEASON_START) {
-      generateAiTradeOffers(state, rng);
-    }
+    generateAiTradeOffers(state, rng); // self rate-limited: a new round every few days
   }
+  processPlayerMoves(state, rng); // player trade/release requests & franchise approaches (self rate-limited)
 
   state.rngState = rng.getState();
   return { pendingUserMatchFixtureId: null };
@@ -975,6 +976,7 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
 
   // Finalize any partial-month XP, then run off-season aging, retirements, youth intake
   processMonthlyDevelopment(state, rng);
+  const userSquadBefore = new Set(state.teams[state.userTeamId]?.squadIds ?? []);
   const retired = processOffSeasonProgression(state, rng);
   generateYouthIntake(state, rng, Math.max(20, retired.length));
   offSeasonGrooming(state);
@@ -987,16 +989,10 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
 
   for (const p of Object.values(state.players)) {
     if (p.contract.teamId && p.contract.yearsRemaining > 0) {
+      // A contract that reaches 0 has EXPIRED, but the player stays on the squad until the retention
+      // window decides: renew (MINI) / retain (MEGA) or release to the auction with RTM rights.
+      // (Previously they were stripped here, before retention, and simply vanished.)
       p.contract.yearsRemaining -= 1;
-      if (p.contract.yearsRemaining === 0 && !p.isRetired) {
-        const t = state.teams[p.contract.teamId];
-        if (t) {
-          t.squadIds = t.squadIds.filter((id) => id !== p.id);
-          t.finances.playerWagesCr = Number(Math.max(0, t.finances.playerWagesCr - p.contract.salaryCr).toFixed(2));
-          recomputePurse(t);
-        }
-        p.contract.teamId = null;
-      }
     }
     p.seasonStats = createEmptySeasonStats();
   }
@@ -1013,6 +1009,29 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
 
   const isMega = state.clock.seasonNumber % 3 === 1;
   prepareRetentionPhase(state, isMega ? 'MEGA' : 'MINI');
+  syncFreeAgentPool(state);
+
+  // Tell the manager who retired — retirees used to just disappear without a word.
+  if (retired.length > 0) {
+    const retiredPlayers = Object.values(state.players).filter((p) => p.isRetired && retired.includes(p.name));
+    const mine = retiredPlayers.filter((p) => p.previousTeamId === state.userTeamId || userSquadBefore.has(p.id));
+    const notable = retiredPlayers
+      .filter((p) => !mine.includes(p) && (p.hallOfFame || p.careerStats.matches >= 60))
+      .sort((a, b) => b.careerStats.matches - a.careerStats.matches)
+      .slice(0, 6);
+    const line = (p: Player) => `${p.name} (${p.age}, ${p.careerStats.matches} matches, ${p.careerStats.runs} runs, ${p.careerStats.wickets} wkts)`;
+    state.inbox.unshift({
+      id: `msg_retirements_${state.clock.seasonNumber}`,
+      day: 1,
+      seasonNumber: state.clock.seasonNumber,
+      category: 'AWARD',
+      title: `Retirements: ${retired.length} players hang up their boots`,
+      body:
+        (mine.length ? `From your squad: ${mine.map(line).join('; ')}. ` : 'None of your squad retired. ') +
+        (notable.length ? `Also retiring: ${notable.map(line).join('; ')}.` : ''),
+      isRead: false,
+    });
+  }
 
   state.inbox.unshift({
     id: `msg_season_summary_${state.clock.seasonNumber}`,

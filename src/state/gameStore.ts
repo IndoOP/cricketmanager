@@ -45,6 +45,7 @@ import {
   executeTrade,
   respondToTradeOffer as engineRespondToTradeOffer,
 } from '../engine/tradeEngine';
+import { resolveMoveRequest as engineResolveMove, approachPlayer as engineApproachPlayer } from '../engine/playerMoveEngine';
 import { autoAssignBenchTraining, resolvePlayerConversation } from '../engine/trainingEngine';
 import { persistSaveSlot } from './saveDb';
 import { migrateGameState } from './migrations';
@@ -133,6 +134,8 @@ interface GameStore {
     cashCr: number
   ) => { accepted: boolean; reason: string };
   respondToTradeOffer: (proposalId: string, accept: boolean) => { ok: boolean; reason: string };
+  resolveMoveRequest: (requestId: string, action: 'GRANT' | 'DENY' | 'CONVINCE') => { ok: boolean; message: string };
+  approachPlayer: (playerId: string, purpose: 'TRADE' | 'RELEASE') => { ok: boolean; message: string };
   signInjuryCover: (playerId: string) => { ok: boolean; error?: string };
 
   answerPressConference: (msgId: string, optionId: string) => void;
@@ -798,6 +801,28 @@ export const useGameStore = create<GameStore>()(
     const res = executeTrade(draft, draft.userTeamId, toTeamId, offeredIds, requestedIds, cashCr);
     set({ game: draft, toast: res.reason });
     return { accepted: res.ok, reason: res.reason };
+  },
+
+  resolveMoveRequest: (requestId, action) => {
+    const current = get().game;
+    if (!current) return { ok: false, message: 'No active game' };
+    const draft = structuredClone(current);
+    const rng = new SeededRNG(draft.rngState);
+    const res = engineResolveMove(draft, requestId, action, rng);
+    draft.rngState = rng.getState();
+    set({ game: draft, toast: res.message });
+    return res;
+  },
+
+  approachPlayer: (playerId, purpose) => {
+    const current = get().game;
+    if (!current) return { ok: false, message: 'No active game' };
+    const draft = structuredClone(current);
+    const rng = new SeededRNG(draft.rngState);
+    const res = engineApproachPlayer(draft, playerId, purpose, rng);
+    draft.rngState = rng.getState();
+    set({ game: draft, toast: res.message });
+    return res;
   },
 
   respondToTradeOffer: (proposalId, accept) => {

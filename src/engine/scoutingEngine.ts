@@ -298,3 +298,21 @@ export function signInjuryReplacement(state: GameState, teamId: string, playerId
   gameEvents.emit('CONTRACT_SIGNED', { playerId, teamId, salaryCr: player.basePriceCr, years: 1 });
   return { ok: true };
 }
+
+/**
+ * Every non-retired player without a club must be discoverable (Scouting pool) and eligible for the
+ * next auction. Players released, expired or left unsold used to end up in neither list and
+ * effectively vanished. Returns how many were (re)added.
+ */
+export function syncFreeAgentPool(state: GameState): number {
+  const inPool = new Set(state.domesticPoolIds);
+  const onSquad = new Set(Object.values(state.teams).flatMap((t) => t.squadIds));
+  let added = 0;
+  for (const p of Object.values(state.players)) {
+    if (p.isRetired || p.contract.teamId !== null || onSquad.has(p.id) || inPool.has(p.id)) continue;
+    state.domesticPoolIds.push(p.id);
+    inPool.add(p.id);
+    added++;
+  }
+  return added;
+}

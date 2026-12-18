@@ -15,9 +15,9 @@ export const DEVELOPMENT_CONFIG = {
   matchXpPerBallFaced: 0.08,
   matchXpPerBallBowled: 0.12,
   matchPlayoffBonusXp: 2,
-  retirementStartAge: 30,
-  retirementSlope: 0.16,
-  forcedRetirementAge: 38,
+  retirementStartAge: 34, // retirement only becomes possible after this age...
+  retirementSlope: 0.07,  // ...and rises 7% per year (35: 7%, 38: 28%, 40: 42%)
+  forcedRetirementAge: 43,
   minYouthIntake: 20,
 } as const;
 
@@ -774,7 +774,9 @@ export function processOffSeasonProgression(state: GameState, rng: SeededRNG): s
 
     // Retirement check: max(0, (age-32)*0.15), doubled if uncontracted, forced at 40
     const baseRetireChance = Math.max(0, (p.age - DEVELOPMENT_CONFIG.retirementStartAge) * DEVELOPMENT_CONFIG.retirementSlope);
-    const retireChance = p.contract.teamId === null ? baseRetireChance * 2 : baseRetireChance;
+    // Free agents retire sooner; established stars keep playing longer.
+    const starFactor = getPlayerOverall(p) >= 80 ? 0.6 : getPlayerOverall(p) >= 72 ? 0.8 : 1;
+    const retireChance = (p.contract.teamId === null ? baseRetireChance * 1.6 : baseRetireChance) * starFactor;
     if (p.age >= DEVELOPMENT_CONFIG.forcedRetirementAge || rng.chance(retireChance)) {
       p.isRetired = true;
       retiredNames.push(p.name);

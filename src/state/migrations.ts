@@ -1,7 +1,8 @@
 import { GameState } from '../engine/types';
+import { syncFreeAgentPool } from '../engine/scoutingEngine';
 import { ALL_RATING_KEYS, getPlayerAttr, recomputeRatings } from '../engine/ratingLayers';
 
-export const CURRENT_STATE_VERSION = 4;
+export const CURRENT_STATE_VERSION = 5;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -69,6 +70,12 @@ export function migrateGameState(raw: GameState): GameState {
       }
     }
     state.version = 4;
+  }
+
+  if (ver < 5) {
+    // Recover players who vanished at season rollover (expired/released/unsold and in no list).
+    if (state.players && state.teams && Array.isArray(state.domesticPoolIds)) syncFreeAgentPool(state);
+    state.version = 5;
   }
 
   return state;

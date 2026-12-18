@@ -11,14 +11,35 @@ import {
 } from './types';
 import { SeededRNG } from './rng';
 import { DIFFICULTY_MODIFIERS, getPlayerOverall, isBowlerOption, recomputePurse } from './playerUtils';
-import { MAX_OVERSEAS, MAX_SQUAD_SIZE } from './auctionEngine';
+import { MAX_OVERSEAS, MAX_SQUAD_SIZE, MIN_SQUAD_SIZE } from './auctionEngine';
 import { getTradePlayerValue } from './scoutingEngine';
 import { gameEvents } from './eventBus';
 
 const FAIRNESS_MIN = 0.90; // offered package must be worth at least 90% of what is requested
 const FAIRNESS_MAX = 1.12; // ...and at most 112% (keeps offers "fair", not lopsided)
 const CASH_VALUE_CAP = 0.20; // cash can bridge at most 20% of requested value
-const MAX_AI_OFFERS_PER_SEASON = 8;
+const MAX_AI_OFFERS_PER_ROUND = 4;
+const MAX_PENDING_OFFERS_TO_USER = 3;
+const OFFER_COOLDOWN_DAYS = 3;
+const OFFER_LIFETIME_DAYS = 6;
+const MAX_PLAYERS_PER_SIDE = 5;
+/** Trade-value points per ₹1 Cr in all-cash deals (so an OVR-80 player costs about ₹14 Cr). */
+const CASH_TO_VALUE = 25;
+
+/** Fair market price (₹ Cr) for a player in an all-cash deal. */
+export function cashValueCr(p: Player): number {
+  return Math.max(0.5, Math.round((getTradePlayerValue(p) / CASH_TO_VALUE) * 10) / 10);
+}
+
+/** Suggested price for a whole package of players (what a seller would call fair). */
+export function suggestCashPriceCr(state: GameState, playerIds: string[]): number {
+  const total = playerIds.reduce((s, id) => {
+    const p = state.players[id];
+    if (!p) return s;
+    return s + cashValueCr(p) * (p.availableForTrade ? 0.9 : 1);
+  }, 0);
+  return Math.round(total * 10) / 10;
+}
 
 export interface SquadNeed {
   role: PlayerRole;
@@ -158,8 +179,21 @@ function validateTradeDetails(
   const toTeam = state.teams[toTeamId];
   if (!fromTeam || !toTeam || fromTeamId === toTeamId) return { ok: false, error: 'Invalid trade teams.' };
   if (!state.tradeWindowOpen) return { ok: false, error: 'Trade window is closed.' };
-  if (offeredIds.length === 0 || requestedIds.length === 0) {
-    return { ok: false, error: 'Select at least one player from each side.' };
+  if (offeredIds.length === 0 && requestedIds.length === 0) {
+    return { ok: false, error: 'Select at least one player.' };
+  }
+  if (offeredIds.length > MAX_PLAYERS_PER_SIDE || requestedIds.length > MAX_PLAYERS_PER_SIDE) {
+    return { ok: false, error: `At most ${MAX_PLAYERS_PER_SIDE} players per side.` };
+  }
+  if (new Set(offeredIds).size !== offeredIds.length || new Set(requestedIds).size !== requestedIds.length) {
+    return { ok: false, error: 'A player is listed twice.' };
+  }
+  if (!Number.isFinite(cashCr)) return { ok: false, error: 'Invalid cash amount.' };
+  if (offeredIds.length === 0 && cashCr <= 0) {
+    return { ok: false, error: 'A cash purchase needs a positive cash offer.' };
+  }
+  if (requestedIds.length === 0 && cashCr >= 0) {
+    return { ok: false, error: 'Selling players for cash needs a price (cash received).' };
   }
   for (const id of offeredIds) {
     if (!fromTeam.squadIds.includes(id) || toTeam.squadIds.includes(id) || state.players[id]?.contract.teamId !== fromTeamId) {
@@ -186,6 +220,12 @@ function validateTradeDetails(
   const toOverseas = newToSquad.filter((id) => state.players[id]?.isOverseas).length;
   if (fromOverseas > MAX_OVERSEAS) return { ok: false, error: `${fromTeam.shortName} would exceed overseas cap.` };
   if (toOverseas > MAX_OVERSEAS) return { ok: false, error: `${toTeam.shortName} would exceed overseas cap.` };
+  if (newFromSquad.length < Math.min(MIN_SQUAD_SIZE, fromTeam.squadIds.length)) {
+    return { ok: false, error: `${fromTeam.shortName} would drop below ${MIN_SQUAD_SIZE} players.` };
+  }
+  if (newToSquad.length < Math.min(MIN_SQUAD_SIZE, toTeam.squadIds.length)) {
+    return { ok: false, error: `${toTeam.shortName} would drop below ${MIN_SQUAD_SIZE} players.` };
+  }
   const toKeepers = countKeepers(newToSquad, state.players);
   const toBowlers = countBowlers(newToSquad, state.players);
   const fromKeepers = countKeepers(newFromSquad, state.players);
@@ -217,35 +257,57 @@ export function evaluateTradeFairness(
   if (!validation.ok) return { ok: false, reason: validation.error!, fairness: 0, offeredVal: 0, requestedVal: 0 };
 
   const offeredVal = offeredIds.reduce((s, id) => s + getTradePlayerValue(state.players[id]!), 0);
-  const requestedVal = requestedIds.reduce((s, id) => {
+  const playersRequestedVal = requestedIds.reduce((s, id) => {
     const p = state.players[id];
     if (!p) return s;
     const baseVal = getTradePlayerValue(p);
     return s + (p.availableForTrade ? baseVal * 0.9 : baseVal);
   }, 0);
-  const cappedCashVal = Math.min(cashCr * 10, requestedVal * CASH_VALUE_CAP);
-  const totalOffered = offeredVal + cappedCashVal;
-  const fairness = requestedVal > 0 ? totalOffered / requestedVal : 0;
+
+  const isCashBuy = offeredIds.length === 0;   // fromTeam buys players for cash
+  const isCashSell = requestedIds.length === 0; // fromTeam sells players for cash
+  let offeredTotal: number;
+  let requestedVal: number;
+  if (isCashBuy) {
+    offeredTotal = cashCr * CASH_TO_VALUE;
+    requestedVal = playersRequestedVal;
+  } else if (isCashSell) {
+    offeredTotal = offeredVal;
+    requestedVal = -cashCr * CASH_TO_VALUE; // the price asked
+  } else {
+    const cappedCashVal = Math.min(cashCr * 10, playersRequestedVal * CASH_VALUE_CAP);
+    offeredTotal = offeredVal + cappedCashVal;
+    requestedVal = playersRequestedVal;
+  }
+  const fairness = requestedVal > 0 ? offeredTotal / requestedVal : 0;
 
   // Cornerstone protection: don't strip a franchise's top-2 or captain unless value matches.
   const toSorted = [...toTeam.squadIds]
     .map((id) => state.players[id])
     .filter(Boolean)
-    .sort((a, b) => getPlayerOverall(b) - getPlayerOverall(a));
+    .sort((a, b) => getPlayerOverall(b!) - getPlayerOverall(a!));
   const top2Ids = new Set(toSorted.slice(0, 2).map((p) => p!.id));
-  const bestOfferedOvr = Math.max(...offeredIds.map((id) => getPlayerOverall(state.players[id]!)));
+  const bestOfferedOvr = offeredIds.length ? Math.max(...offeredIds.map((id) => getPlayerOverall(state.players[id]!))) : -Infinity;
   for (const reqId of requestedIds) {
     const reqP = state.players[reqId];
     if (!reqP) continue;
     const reqOvr = getPlayerOverall(reqP);
     const isCornerstone = reqOvr >= 83 || reqId === toTeam.captainId || top2Ids.has(reqId);
-    if (isCornerstone && bestOfferedOvr < reqOvr - 2) {
+    if (!isCornerstone) continue;
+    if (isCashBuy) {
+      // A franchise will only sell a cornerstone for cash at a heavy premium.
+      if (fairness < 1.4) {
+        return {
+          ok: false,
+          reason: `${toTeam.shortName} will not sell ${reqP.name} for cash unless the price is at least 40% above market.`,
+          fairness, offeredVal: offeredTotal, requestedVal,
+        };
+      }
+    } else if (bestOfferedOvr < reqOvr - 2) {
       return {
         ok: false,
         reason: `${toTeam.shortName} considers ${reqP.name} untouchable without an elite player in return.`,
-        fairness,
-        offeredVal,
-        requestedVal,
+        fairness, offeredVal, requestedVal,
       };
     }
   }
@@ -254,23 +316,30 @@ export function evaluateTradeFairness(
   if (fairness < minFairness) {
     return {
       ok: false,
-      reason: `${toTeam.shortName} rejected: the package is worth ${(fairness * 100).toFixed(0)}% of what is requested (too low).`,
-      fairness,
-      offeredVal,
-      requestedVal,
+      reason: isCashBuy
+        ? `${toTeam.shortName} rejected: the cash offered is only ${(fairness * 100).toFixed(0)}% of their asking price.`
+        : isCashSell
+          ? `${toTeam.shortName} rejected: the players are worth only ${(fairness * 100).toFixed(0)}% of the price asked.`
+          : `${toTeam.shortName} rejected: the package is worth ${(fairness * 100).toFixed(0)}% of what is requested (too low).`,
+      fairness, offeredVal: offeredTotal, requestedVal,
     };
   }
-  if (fairness > FAIRNESS_MAX) {
+  // Swap deals must also be balanced; a pure cash deal has no upper limit (a buyer happily gets a bargain).
+  if (!isCashBuy && !isCashSell && fairness > FAIRNESS_MAX) {
     return {
       ok: false,
       reason: `${toTeam.shortName} rejected: the package is worth ${(fairness * 100).toFixed(0)}% of what is requested (too generous / unbalanced).`,
-      fairness,
-      offeredVal,
-      requestedVal,
+      fairness, offeredVal, requestedVal,
     };
   }
 
-  return { ok: true, reason: 'Trade is fair and balanced.', fairness, offeredVal, requestedVal };
+  return { ok: true, reason: 'Trade is fair and balanced.', fairness, offeredVal: isCashBuy ? offeredTotal : offeredVal, requestedVal };
+}
+
+export function dealKind(offeredIds: string[], requestedIds: string[]): NonNullable<TradeProposal['kind']> {
+  if (offeredIds.length === 0) return 'CASH_BUY';
+  if (requestedIds.length === 0) return 'CASH_SELL';
+  return offeredIds.length > 1 || requestedIds.length > 1 ? 'MULTI' : 'SWAP';
 }
 
 /** Execute a fair trade (fairness must already be confirmed by the caller). */
@@ -289,7 +358,8 @@ export function executeTrade(
   const toTeam = state.teams[toTeamId]!;
   const offeredIdsUnique = Array.from(new Set(offeredIds));
   const requestedIdsUnique = Array.from(new Set(requestedIds));
-  const cashCr2 = Number.isFinite(cashCr) ? Math.max(0, Number(cashCr.toFixed(2))) : 0;
+  // Signed: positive = fromTeam pays toTeam, negative = fromTeam receives cash.
+  const cashCr2 = Number.isFinite(cashCr) ? Number(cashCr.toFixed(2)) : 0;
 
   const offeredSalary = offeredIdsUnique.reduce((s, id) => s + (state.players[id]?.contract.salaryCr ?? 0), 0);
   const requestedSalary = requestedIdsUnique.reduce((s, id) => s + (state.players[id]?.contract.salaryCr ?? 0), 0);
@@ -298,6 +368,10 @@ export function executeTrade(
   toTeam.squadIds = validation.newToSquad;
   for (const id of offeredIdsUnique) if (state.players[id]) state.players[id].contract.teamId = toTeamId;
   for (const id of requestedIdsUnique) if (state.players[id]) state.players[id].contract.teamId = fromTeamId;
+  for (const id of [...offeredIdsUnique, ...requestedIdsUnique]) {
+    const pl = state.players[id];
+    if (pl) { pl.availableForTrade = false; pl.previousTeamId = pl.contract.teamId === toTeamId ? fromTeamId : toTeamId; }
+  }
 
   fromTeam.finances.playerWagesCr = Number((fromTeam.finances.playerWagesCr - offeredSalary + requestedSalary).toFixed(2));
   toTeam.finances.playerWagesCr = Number((toTeam.finances.playerWagesCr - requestedSalary + offeredSalary).toFixed(2));
@@ -330,6 +404,7 @@ export function executeTrade(
     cashAdjustmentCr: cashCr2,
     status: 'ACCEPTED',
     dayCreated: state.clock.day,
+    kind: dealKind(offeredIdsUnique, requestedIdsUnique),
   };
   state.tradeProposals.unshift(proposal);
   gameEvents.emit('TRADE_COMPLETED', { fromTeamId, toTeamId });
@@ -432,140 +507,186 @@ function pickTargetPlayer(
 type OfferPlan = {
   fromTeamId: string;
   toTeamId: string;
-  offeredId: string | null;
-  requestedId: string | null;
-  cashCr: number;
-  reason: string;
+  offeredIds: string[];
+  requestedIds: string[];
+  cashCr: number; // signed: positive = fromTeam pays toTeam
+  note: string;
 };
 
-/** Build a single fair trade offer plan for an AI team to fill its biggest hole. */
-function buildAiOffer(
+const roundTo = (n: number, step = 0.1) => Math.round(n / step) * step;
+
+/** Players on `teamId` that another club could reasonably ask for (never captain / top-2). */
+function tradableTargets(state: GameState, teamId: string, wantedRole: PlayerRole, preferListed: boolean): Player[] {
+  const team = state.teams[teamId];
+  if (!team) return [];
+  const top2 = new Set([...team.squadIds]
+    .map((id) => state.players[id])
+    .filter(Boolean)
+    .sort((a, b) => getPlayerOverall(b!) - getPlayerOverall(a!))
+    .slice(0, 2)
+    .map((p) => p!.id));
+  return team.squadIds
+    .map((id) => state.players[id]!)
+    .filter(Boolean)
+    .filter((p) => p.role === wantedRole || (BOWLER_ROLES.includes(wantedRole) && isBowlerOption(p)))
+    .filter((p) => p.id !== team.captainId && !top2.has(p.id) && getPlayerOverall(p) < 83 && !p.injury)
+    .sort((a, b) => {
+      if (preferListed && !!a.availableForTrade !== !!b.availableForTrade) return a.availableForTrade ? -1 : 1;
+      return getPlayerOverall(b) - getPlayerOverall(a);
+    });
+}
+
+/** Try to build one fair offer from an AI club to `target`, in a randomly chosen shape. */
+function buildAiOfferTo(
   state: GameState,
   team: Team,
-  players: Record<string, Player>,
+  target: Team,
+  wantedRole: PlayerRole,
   rng: SeededRNG,
-  context: { medianSeasonRuns: number; medianSeasonWickets: number },
 ): OfferPlan | null {
-  const needs = analyzeSquadHoles(team, players, context);
-  if (needs.length === 0) return null;
-  const hole = needs[0];
-  const wantedRole = hole.role;
+  const candidates = tradableTargets(state, target.id, wantedRole, target.isUserControlled);
+  if (candidates.length === 0) return null;
+  // Mostly the best candidate, sometimes the next one so offers vary.
+  const reqP = candidates[Math.min(candidates.length - 1, rng.chance(0.35) ? 1 : 0)];
+  const reqVal = getTradePlayerValue(reqP);
+  const shapes = rng.shuffle(['CASH_BUY', 'SWAP', 'MULTI'] as const);
 
-  // Find a target team that has a spare player of the wanted role.
-  const otherTeams = Object.values(state.teams).filter((t) => t.id !== team.id && t.id !== state.userTeamId || t.id !== team.id);
-  // Include user as a possible target (AI may offer to user), and other AI teams.
-  const targets = Object.values(state.teams).filter((t) => t.id !== team.id);
-  rng.shuffle(targets.map((t) => t.id));
-
-  for (const target of targets) {
-    const requestedId = pickTargetPlayer(state, team.id, target.id, wantedRole);
-    if (!requestedId) continue;
-    const reqP = state.players[requestedId]!;
-    const reqOvr = getPlayerOverall(reqP);
-
-    // Offer one of our own expendable players of a similar role / value.
-    const offeredId = pickSparePlayer(state, team.id, [wantedRole]);
-    if (!offeredId) continue;
-    const offP = state.players[offeredId]!;
-    const offOvr = getPlayerOverall(offP);
-
-    // Cash bridges the gap: AI pays if our player is weaker; receives if stronger.
-    const offVal = getTradePlayerValue(offP);
-    const reqVal = getTradePlayerValue(reqP);
-    let cashCr = 0; // positive = fromTeam (AI) pays toTeam
-    if (reqVal > offVal) cashCr = Math.min(5, Math.round((reqVal - offVal) * 0.6 * 10) / 10);
-    else if (offVal > reqVal * 1.05) cashCr = -Math.min(5, Math.round((offVal - reqVal) * 0.6 * 10) / 10);
-
-    const fairness = evaluateTradeFairness(state, team.id, target.id, [offeredId], [requestedId], cashCr);
-    if (!fairness.ok) {
-      // Retune cash once to nudge into fairness band.
-      const targetVal = reqVal * (FAIRNESS_MIN + FAIRNESS_MAX) / 2;
-      cashCr = Math.round((targetVal - offVal) / 10 * 10) / 10;
-      cashCr = Math.max(-5, Math.min(5, cashCr));
+  for (const shape of shapes) {
+    if (shape === 'CASH_BUY') {
+      const price = roundTo(cashValueCr(reqP) * (reqP.availableForTrade ? 1 : 1.05 + rng.next() * 0.1));
+      if (price > team.finances.purseRemainingCr - reqP.contract.salaryCr) continue;
+      const plan: OfferPlan = {
+        fromTeamId: team.id, toTeamId: target.id, offeredIds: [], requestedIds: [reqP.id], cashCr: price,
+        note: `${team.shortName} are prepared to pay ₹${price.toFixed(1)} Cr cash for ${reqP.name} (${formatRoleShort(reqP)}).`,
+      };
+      if (evaluateTradeFairness(state, plan.fromTeamId, plan.toTeamId, [], plan.requestedIds, price).ok) return plan;
+    } else if (shape === 'SWAP') {
+      const offeredId = pickSparePlayer(state, team.id, [wantedRole]);
+      if (!offeredId) continue;
+      const offP = state.players[offeredId]!;
+      const gap = reqVal - getTradePlayerValue(offP);
+      let cash = gap > 0 ? Math.min(5, roundTo(gap * 0.06 * (10 / 10))) : -Math.min(5, roundTo(-gap * 0.06));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const res = evaluateTradeFairness(state, team.id, target.id, [offeredId], [reqP.id], cash);
+        if (res.ok) {
+          return {
+            fromTeamId: team.id, toTeamId: target.id, offeredIds: [offeredId], requestedIds: [reqP.id], cashCr: cash,
+            note: `${team.shortName} want ${reqP.name} and offer ${offP.name}${cash > 0 ? ` plus ₹${cash.toFixed(1)} Cr` : cash < 0 ? ` and ask for ₹${(-cash).toFixed(1)} Cr back` : ''}.`,
+          };
+        }
+        // Nudge cash toward the middle of the fairness band and retry once.
+        const needed = reqVal * ((FAIRNESS_MIN + FAIRNESS_MAX) / 2) - getTradePlayerValue(offP);
+        cash = Math.max(-5, Math.min(5, roundTo(needed / 10)));
+      }
+    } else {
+      const first = pickSparePlayer(state, team.id, [wantedRole]);
+      if (!first) continue;
+      const rest = { ...state, teams: { ...state.teams, [team.id]: { ...team, squadIds: team.squadIds.filter((id) => id !== first) } } } as GameState;
+      const second = pickSparePlayer(rest, team.id, [wantedRole]);
+      if (!second) continue;
+      const offered = [first, second];
+      const sum = offered.reduce((s, id) => s + getTradePlayerValue(state.players[id]!), 0);
+      const cash = sum < reqVal ? Math.min(5, roundTo((reqVal - sum) / 10)) : 0;
+      if (evaluateTradeFairness(state, team.id, target.id, offered, [reqP.id], cash).ok) {
+        const names = offered.map((id) => state.players[id]!.name).join(' & ');
+        return {
+          fromTeamId: team.id, toTeamId: target.id, offeredIds: offered, requestedIds: [reqP.id], cashCr: cash,
+          note: `${team.shortName} offer ${names}${cash > 0 ? ` plus ₹${cash.toFixed(1)} Cr` : ''} for ${reqP.name}.`,
+        };
+      }
     }
-    return {
-      fromTeamId: team.id,
-      toTeamId: target.id,
-      offeredId,
-      requestedId,
-      cashCr,
-      reason: `${team.shortName} seeks a ${wantedRole.replace('_', ' ')} (${reqP.name}, OVR ${reqOvr}); offering ${offP.name} (OVR ${offOvr})${
-        cashCr > 0 ? ` + ₹${cashCr.toFixed(1)} Cr` : cashCr < 0 ? ` + ₹${Math.abs(cashCr).toFixed(1)} Cr received` : ''
-      }.`,
-    };
   }
   return null;
 }
 
-/** Generate AI-initiated trade offers for this season (once per season, post-auction). */
+function formatRoleShort(p: Player): string {
+  return p.role.replace(/_/g, ' ').toLowerCase();
+}
+
+/** Lapse offers that are past their deadline (or all of them when the window has closed). */
+export function expireStaleTradeOffers(state: GameState): number {
+  let n = 0;
+  for (const tr of state.tradeProposals) {
+    if (tr.status !== 'PENDING') continue;
+    const stale = !state.tradeWindowOpen || (tr.expiresDay !== undefined && state.clock.day > tr.expiresDay);
+    if (stale) { tr.status = 'EXPIRED'; n++; }
+  }
+  return n;
+}
+
+/**
+ * AI-initiated offers. Runs every few days while the trade window is open (not once per season).
+ * Clubs with holes shop around; the user's club is a first-class target, especially for players
+ * the user has listed as available.
+ */
 export function generateAiTradeOffers(state: GameState, rng: SeededRNG): TradeProposal[] {
-  if (state.aiTradeOffersSeason === state.clock.seasonNumber) return [];
-  if (!state.tradeWindowOpen) return [];
+  if (!state.tradeWindowOpen || state.auction.isActive) return [];
+  const stamp = state.clock.seasonNumber * 1000 + state.clock.day;
+  if (state.aiTradeOffersLastDay !== undefined && stamp - state.aiTradeOffersLastDay < OFFER_COOLDOWN_DAYS) return [];
+  state.aiTradeOffersLastDay = stamp;
+  state.aiTradeOffersSeason = state.clock.seasonNumber;
 
   const context = computeLeagueSeasonContext(state);
   const created: TradeProposal[] = [];
-  let made = 0;
+  const countPendingToUser = () =>
+    state.tradeProposals.filter((p) => p.status === 'PENDING' && p.toTeamId === state.userTeamId).length;
 
-  const aiTeams = Object.values(state.teams).filter((t) => !t.isUserControlled);
-  // Order teams: those with bigger holes / worse season position first.
-  const context2 = context;
-  const ordered = [...aiTeams].sort((a, b) => {
-    const aHoles = analyzeSquadHoles(a, state.players, context2).length;
-    const bHoles = analyzeSquadHoles(b, state.players, context2).length;
-    return bHoles - aHoles;
-  });
+  const aiTeams = rng.shuffle(Object.values(state.teams).filter((t) => !t.isUserControlled));
+  const user = state.teams[state.userTeamId];
 
-  for (const team of ordered) {
-    if (made >= MAX_AI_OFFERS_PER_SEASON) break;
-    const plan = buildAiOffer(state, team, state.players, rng, context2);
-    if (!plan) continue;
-    const res = evaluateTradeFairness(
-      state,
-      plan.fromTeamId,
-      plan.toTeamId,
-      [plan.offeredId!],
-      [plan.requestedId!],
-      plan.cashCr,
-    );
-    if (!res.ok) continue;
+  for (const team of aiTeams) {
+    if (created.length >= MAX_AI_OFFERS_PER_ROUND) break;
+    if (!rng.chance(0.55)) continue;
+    const needs = analyzeSquadHoles(team, state.players, context);
+    if (needs.length === 0) continue;
+    const wantedRole = needs[0].role;
 
-    const proposal: TradeProposal = {
-      id: `trade_${state.clock.day}_${state.tradeProposals.length + 1}`,
-      fromTeamId: plan.fromTeamId,
-      toTeamId: plan.toTeamId,
-      offeredPlayerIds: [plan.offeredId!],
-      requestedPlayerIds: [plan.requestedId!],
-      cashAdjustmentCr: plan.cashCr,
-      status: 'PENDING',
-      dayCreated: state.clock.day,
-    };
-    state.tradeProposals.unshift(proposal);
-    created.push(proposal);
-    made++;
+    // Target order: the user first about half the time (if they have room in their inbox), then random clubs.
+    const others = rng.shuffle(Object.values(state.teams).filter((t) => t.id !== team.id));
+    if (user && rng.chance(0.5)) others.sort((a, b) => Number(b.isUserControlled) - Number(a.isUserControlled));
 
-    // Notify the user if an AI team is offering them a trade.
-    if (plan.toTeamId === state.userTeamId) {
-      const fromT = state.teams[plan.fromTeamId];
-      const reqP = state.players[plan.requestedId!];
-      const offP = state.players[plan.offeredId!];
-      state.inbox.unshift({
-        id: `msg_trade_offer_${proposal.id}`,
-        day: state.clock.day,
-        seasonNumber: state.clock.seasonNumber,
-        category: 'TRANSFER',
-        title: `Trade Offer from ${fromT?.shortName}`,
-        body: `${fromT?.shortName} want ${reqP?.name} (OVR ${getPlayerOverall(reqP)}) in exchange for ${offP?.name} (OVR ${getPlayerOverall(offP)})${
-          plan.cashCr > 0 ? `, plus ₹${plan.cashCr.toFixed(1)} Cr from them` : plan.cashCr < 0 ? `, plus ₹${Math.abs(plan.cashCr).toFixed(1)} Cr from you` : ''
-        }. Fair? Respond in the Trades screen.`,
-        isRead: false,
-        actionRequired: true,
-      });
-    } else {
-      gameEvents.emit('TRADE_OFFER_SENT', { fromTeamId: plan.fromTeamId, toTeamId: plan.toTeamId });
+    for (const target of others) {
+      if (target.isUserControlled && countPendingToUser() >= MAX_PENDING_OFFERS_TO_USER) continue;
+      const alreadyPending = state.tradeProposals.some(
+        (p) => p.status === 'PENDING' && p.fromTeamId === team.id && p.toTeamId === target.id,
+      );
+      if (alreadyPending) continue;
+      const plan = buildAiOfferTo(state, team, target, wantedRole, rng);
+      if (!plan) continue;
+
+      const proposal: TradeProposal = {
+        id: `trade_${state.clock.day}_${state.tradeProposals.length + 1}`,
+        fromTeamId: plan.fromTeamId,
+        toTeamId: plan.toTeamId,
+        offeredPlayerIds: plan.offeredIds,
+        requestedPlayerIds: plan.requestedIds,
+        cashAdjustmentCr: plan.cashCr,
+        status: 'PENDING',
+        dayCreated: state.clock.day,
+        kind: dealKind(plan.offeredIds, plan.requestedIds),
+        expiresDay: state.clock.day + OFFER_LIFETIME_DAYS,
+        note: plan.note,
+      };
+      state.tradeProposals.unshift(proposal);
+      created.push(proposal);
+
+      if (plan.toTeamId === state.userTeamId) {
+        state.inbox.unshift({
+          id: `msg_trade_offer_${proposal.id}`,
+          day: state.clock.day,
+          seasonNumber: state.clock.seasonNumber,
+          category: 'TRANSFER',
+          title: `Trade offer from ${team.shortName}`,
+          body: `${plan.note} The offer lapses in ${OFFER_LIFETIME_DAYS} days. Respond in Scouting & Transfers → Trade Window.`,
+          isRead: false,
+          actionRequired: true,
+        });
+      } else {
+        gameEvents.emit('TRADE_OFFER_SENT', { fromTeamId: plan.fromTeamId, toTeamId: plan.toTeamId });
+      }
+      break; // one offer per club per round
     }
   }
-
-  state.aiTradeOffersSeason = state.clock.seasonNumber;
   return created;
 }
 

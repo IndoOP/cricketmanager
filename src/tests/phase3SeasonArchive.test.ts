@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { advanceSingleDay, createNewGame } from '../engine/seasonEngine';
-import { migrateGameState } from '../state/migrations';
+import { migrateGameState, CURRENT_STATE_VERSION } from '../state/migrations';
 
 describe('Phase 3: Full Season-Wise Stats Archive', () => {
   it('archives full PlayerSeasonStats and standings into Season 2 without data loss', () => {
@@ -63,7 +63,7 @@ describe('Phase 3: Full Season-Wise Stats Archive', () => {
     ];
 
     const migrated = migrateGameState(state);
-    expect(migrated.version).toBe(4);
+    expect(migrated.version).toBe(CURRENT_STATE_VERSION);
     expect(firstPlayer.seasonHistory[0].partial).toBe(true);
   });
 });

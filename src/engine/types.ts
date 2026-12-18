@@ -374,6 +374,10 @@ export interface Player {
   unhappyDays?: number;
   lastConversationDay?: number;
   availableForTrade?: boolean;
+  /** Times the manager refused this player's request to leave. */
+  moveDenials?: number;
+  lastMoveRequestDay?: number;
+  lastApproachDay?: number;
   rolePromise?: {
     role: 'STARTER' | 'ROTATION';
     deadlineDay: number;
@@ -941,9 +945,42 @@ export interface TradeProposal {
   toTeamId: string;
   offeredPlayerIds: string[];
   requestedPlayerIds: string[];
-  cashAdjustmentCr: number; // positive = fromTeam pays toTeam
-  status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  cashAdjustmentCr: number; // positive = fromTeam pays toTeam, negative = fromTeam receives
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED';
   dayCreated: number;
+  /** Shape of the deal: 1-for-1 swap, multi-player package, or a pure cash purchase/sale. */
+  kind?: 'SWAP' | 'MULTI' | 'CASH_BUY' | 'CASH_SELL';
+  /** Pending offers lapse after this in-season day. */
+  expiresDay?: number;
+  /** Human-readable pitch shown to the user for AI-initiated offers. */
+  note?: string;
+}
+
+/** Why a player is attracted to a club (or wants to leave his current one). */
+export type MoveReasonKey =
+  | 'TITLE_CHANCES' | 'PLAYING_TIME' | 'MONEY' | 'HOME_CLUB' | 'COMPATRIOTS'
+  | 'LEADERSHIP' | 'BRAND' | 'FACILITIES';
+
+/**
+ * A player-driven move. Either the player asks to leave (origin PLAYER) or a franchise approached
+ * him and he is open to it (origin SUITOR).
+ *  - TRADE: wants to join `destinationTeamId` via a trade.
+ *  - RELEASE: wants to be released into the auction.
+ */
+export interface PlayerMoveRequest {
+  id: string;
+  playerId: string;
+  kind: 'TRADE' | 'RELEASE';
+  origin: 'PLAYER' | 'SUITOR';
+  fromTeamId: string;
+  destinationTeamId: string | null;
+  reasons: string[];
+  status: 'PENDING' | 'GRANTED' | 'DENIED' | 'EXPIRED';
+  dayCreated: number;
+  seasonNumber: number;
+  expiresDay: number;
+  persuadeTried?: boolean;
+  resolution?: string;
 }
 
 export interface PressOption {
@@ -1053,6 +1090,12 @@ export interface GameState {
   tradeWindowOpen: boolean;
   /** Season number for which AI trade offers have already been generated (prevents re-spamming). */
   aiTradeOffersSeason: number;
+  /** seasonNumber*1000 + day of the last AI offer round (cooldown between rounds). */
+  aiTradeOffersLastDay?: number;
+  /** Player-requested moves, club approaches and their outcomes. */
+  moveRequests?: PlayerMoveRequest[];
+  /** seasonNumber*1000 + day of the last player-move round. */
+  moveRoundLastDay?: number;
   /** In-progress live match persisted across reloads. */
   liveMatch?: LiveMatchState | null;
   managerReputation?: number;
