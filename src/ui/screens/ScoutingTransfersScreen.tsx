@@ -4,6 +4,8 @@ import { useGameStore } from '../../state/gameStore';
 import { formatRole, getPlayerOverall } from '../../engine/playerUtils';
 import { PlayerRow } from '../components/PlayerRow';
 import { TagChips } from '../components/TagChips';
+import { TradesPanel } from '../components/TradesPanel';
+import { PlayerMovesPanel } from '../components/PlayerMovesPanel';
 
 export const ScoutingTransfersScreen: React.FC = () => {
   const {
@@ -12,19 +14,12 @@ export const ScoutingTransfersScreen: React.FC = () => {
     upgradeScout,
     scoutPlayerNow,
     toggleShortlist,
-    proposeTrade,
-    respondToTradeOffer,
     signInjuryCover,
     setSelectedPlayerId,
   } = useGameStore();
   const [subTab, setSubTab] = useState<'SCOUTING' | 'SHORTLIST' | 'TRADES'>('SCOUTING');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const otherTeams = game ? Object.values(game.teams).filter((t) => t.id !== game.userTeamId) : [];
-  const [targetTeamId, setTargetTeamId] = useState<string>(otherTeams[0]?.id ?? '');
-  const [offeredId, setOfferedId] = useState<string>('');
-  const [requestedId, setRequestedId] = useState<string>('');
-  const [cashCr, setCashCr] = useState<number>(0);
 
   if (!game) return null;
   const userTeam = game.teams[game.userTeamId];
@@ -35,10 +30,6 @@ export const ScoutingTransfersScreen: React.FC = () => {
     .filter((p) => p.name.toLowerCase().includes(searchQuery.toLowerCase()))
     .slice(0, 60);
 
-  const targetTeam = game.teams[targetTeamId] ?? otherTeams[0];
-  const incomingOffers = game.tradeProposals.filter(
-    (tr) => tr.toTeamId === game.userTeamId && tr.status === 'PENDING'
-  );
 
   return (
     <div className="space-y-5 animate-slide-up">
@@ -223,224 +214,11 @@ export const ScoutingTransfersScreen: React.FC = () => {
           </div>
         </div>
       ) : (
-        <>
-          {/* Incoming offers to the user */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 mb-5">
-            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">
-              Incoming Trade Offers
-            </h3>
-            {incomingOffers.length === 0 ? (
-              <p className="text-xs text-slate-500">No incoming trade offers.</p>
-            ) : (
-              <div className="space-y-2">
-                {incomingOffers.map((tr) => {
-                  const fromTeam = game.teams[tr.fromTeamId];
-                  const offeredP = tr.offeredPlayerIds.map((id) => game.players[id]).filter(Boolean);
-                  const requestedP = tr.requestedPlayerIds.map((id) => game.players[id]).filter(Boolean);
-                  return (
-                    <div key={tr.id} className="rounded-xl border border-slate-700 bg-slate-950/60 p-3 mb-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-white text-sm">
-                            {fromTeam?.shortName} ⇄ You
-                          </div>
-                          <div className="text-xs lg:text-[10px] text-slate-400 mb-1">
-                            {offeredP.map((p) => `You offer: ${p.name} (OVR ${getPlayerOverall(p)})`).join(' • ')}
-                          </div>
-                          <div className="text-xs lg:text-[10px] text-slate-400 mb-2">
-                            {requestedP.map((p) => `They want: ${p.name} (OVR ${getPlayerOverall(p)})`).join(' • ')}
-                          </div>
-                          {tr.cashAdjustmentCr !== 0 && (
-                            <div className="text-xs lg:text-[10px] text-slate-400 mb-2">
-                              Cash:{' '}
-                              {tr.cashAdjustmentCr > 0 ? '+' : ''}₹{tr.cashAdjustmentCr.toFixed(1)} Cr{' '}
-                              {tr.cashAdjustmentCr > 0 ? 'from them' : 'from you'}
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => respondToTradeOffer(tr.id, true)}
-                            className="min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 active:scale-[0.98] rounded bg-emerald-500/20 px-3 py-1 text-xs lg:text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30"
-                          >
-                            <CheckCircle2 className="h-3 w-3 mr-1" /> Accept
-                          </button>
-                          <button
-                            onClick={() => respondToTradeOffer(tr.id, false)}
-                            className="min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 active:scale-[0.98] rounded bg-rose-500/20 px-3 py-1 text-xs lg:text-[10px] font-bold text-rose-300 hover:bg-rose-500/30 border border-rose-500/30"
-                          >
-                            <X className="h-3 w-3 mr-1" /> Reject
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="grid gap-5 lg:grid-cols-2">
-            <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400">Propose Player / Cash Trade</h3>
-            <div>
-              <label className="mb-1 block text-xs text-slate-400">Partner Franchise</label>
-              <select
-                value={targetTeam?.id ?? ''}
-                onChange={(e) => {
-                  setTargetTeamId(e.target.value);
-                  setRequestedId('');
-                }}
-              className="min-h-11 lg:min-h-0 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm lg:text-xs text-white"
-              >
-                {otherTeams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} (Purse: ₹{t.finances.purseRemainingCr.toFixed(1)} Cr)
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-slate-400">Player You Offer</label>
-              <select
-                value={offeredId}
-                onChange={(e) => setOfferedId(e.target.value)}
-              className="min-h-11 lg:min-h-0 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm lg:text-xs text-white"
-              >
-                <option value="">-- Select Your Player --</option>
-                {userTeam.squadIds.map((id) => {
-                  const p = game.players[id];
-                  return (
-                    <option key={id} value={id}>
-                      {p.name} ({formatRole(p.role)}, OVR {getPlayerOverall(p)})
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-slate-400">Player You Request</label>
-              <select
-                value={requestedId}
-                onChange={(e) => setRequestedId(e.target.value)}
-              className="min-h-11 lg:min-h-0 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm lg:text-xs text-white"
-              >
-                <option value="">-- Select Target Player --</option>
-                {targetTeam?.squadIds.map((id) => {
-                  const p = game.players[id];
-                  return (
-                    <option key={id} value={id}>
-                      {p.name} ({formatRole(p.role)}, OVR {getPlayerOverall(p)})
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-slate-400">Cash Adjustment (Cr, + means you pay)</label>
-              <input
-                type="number"
-                step="0.5"
-                value={cashCr}
-                onChange={(e) => setCashCr(Number(e.target.value))}
-                className="min-h-11 lg:min-h-0 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm lg:text-xs text-white"
-              />
-            </div>
-
-            <button
-              disabled={!offeredId || !requestedId || !game.tradeWindowOpen}
-              onClick={() => {
-                proposeTrade(targetTeam.id, [offeredId], [requestedId], cashCr);
-                setOfferedId('');
-                setRequestedId('');
-                setCashCr(0);
-              }}
-              className="min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 active:scale-[0.98] w-full rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
-            >
-              Submit Trade Proposal
-            </button>
-          </div>
-
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">Trade Log</h3>
-            {game.tradeProposals.length === 0 ? (
-              <p className="text-xs text-slate-500">No trade proposals submitted yet.</p>
-            ) : (
-              <div className="space-y-2 text-xs">
-                {game.tradeProposals.map((tr) => (
-                  <div key={tr.id} className="rounded-lg border border-slate-800 bg-slate-950/50 p-3">
-                    <div className="flex justify-between font-bold">
-                      <span>
-                        {game.teams[tr.fromTeamId]?.shortName} ⇄ {game.teams[tr.toTeamId]?.shortName}
-                      </span>
-                      <span className={tr.status === 'ACCEPTED' ? 'text-emerald-400' : 'text-rose-400'}>{tr.status}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+        <div className="space-y-5">
+          <PlayerMovesPanel />
+          <TradesPanel />
         </div>
-
-          {/* Incoming offers to the user */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">
-              Incoming Trade Offers
-            </h3>
-            {incomingOffers.length === 0 ? (
-              <p className="text-xs text-slate-500">No incoming trade offers.</p>
-            ) : (
-              <div className="space-y-2">
-                {incomingOffers.map((tr) => {
-                  const fromTeam = game.teams[tr.fromTeamId];
-                  const offeredP = tr.offeredPlayerIds.map((id) => game.players[id]).filter(Boolean);
-                  const requestedP = tr.requestedPlayerIds.map((id) => game.players[id]).filter(Boolean);
-                  return (
-                    <div key={tr.id} className="rounded-xl border border-slate-700 bg-slate-950/60 p-3 mb-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-white text-sm">
-                            {fromTeam?.shortName} ⇄ You
-                          </div>
-                          <div className="text-xs lg:text-[10px] text-slate-400 mb-1">
-                            {offeredP.map((p) => `You offer: ${p.name} (OVR ${getPlayerOverall(p)})`).join(' • ')}
-                          </div>
-                          <div className="text-xs lg:text-[10px] text-slate-400 mb-2">
-                            {requestedP.map((p) => `They want: ${p.name} (OVR ${getPlayerOverall(p)})`).join(' • ')}
-                          </div>
-                          {tr.cashAdjustmentCr !== 0 && (
-                            <div className="text-xs lg:text-[10px] text-slate-400 mb-2">
-                              Cash:{' '}
-                              {tr.cashAdjustmentCr > 0 ? '+' : ''}₹{tr.cashAdjustmentCr.toFixed(1)} Cr{' '}
-                              {tr.cashAdjustmentCr > 0 ? 'from them' : 'from you'}
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => respondToTradeOffer(tr.id, true)}
-                            className="min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 active:scale-[0.98] rounded bg-emerald-500/20 px-3 py-1 text-xs lg:text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30"
-                          >
-                            <CheckCircle2 className="h-3 w-3 mr-1" /> Accept
-                          </button>
-                          <button
-                            onClick={() => respondToTradeOffer(tr.id, false)}
-                            className="min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 active:scale-[0.98] rounded bg-rose-500/20 px-3 py-1 text-xs lg:text-[10px] font-bold text-rose-300 hover:bg-rose-500/30 border border-rose-500/30"
-                          >
-                            <X className="h-3 w-3 mr-1" /> Reject
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </>)}
+      )}
     </div>
   );
 };
