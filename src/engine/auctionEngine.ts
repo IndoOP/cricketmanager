@@ -349,8 +349,110 @@ export function toggleUserRetention(state: GameState, playerId: string): { ok: b
   return { ok: true };
 }
 
+/**
+ * Guarantees every player is on exactly one squad, and that squad matches his contract. Repairs
+ * saves/trades that left a player in two squads (or listed on a club he does not belong to).
+ * Returns the number of fixes made.
+ */
+export function repairSquadIntegrity(state: GameState): number {
+  let fixes = 0;
+  const holders = new Map<string, string[]>();
+  for (const team of Object.values(state.teams)) {
+    const unique = Array.from(new Set(team.squadIds)).filter((id) => {
+      const p = state.players[id];
+      return p && !p.isRetired;
+    });
+    if (unique.length !== team.squadIds.length) fixes++;
+    team.squadIds = unique;
+    for (const id of unique) holders.set(id, [...(holders.get(id) ?? []), team.id]);
+  }
+  const touched = new Set<string>();
+  for (const [id, teams] of holders) {
+    const p = state.players[id];
+    const owner = p.contract.teamId && teams.includes(p.contract.teamId) ? p.contract.teamId : teams[0];
+    if (teams.length > 1) {
+      for (const tid of teams) {
+        if (tid !== owner) {
+          state.teams[tid].squadIds = state.teams[tid].squadIds.filter((x) => x !== id);
+          touched.add(tid);
+          fixes++;
+        }
+      }
+    }
+    if (p.contract.teamId !== owner) { p.contract.teamId = owner; touched.add(owner); fixes++; }
+  }
+  for (const tid of touched) {
+    const team = state.teams[tid];
+    team.finances.playerWagesCr = Number(team.squadIds.reduce((s, id) => s + (state.players[id]?.contract.salaryCr ?? 0), 0).toFixed(2));
+    recomputePurse(team);
+  }
+  return fixes;
+}
+
+export interface RetentionProblem { code: 'SQUAD' | 'OVERSEAS' | 'PURSE'; message: string; }
+
+/** The retained list for a team, limited to players who really are on his squad. */
+function validRetained(state: GameState, teamId: string): string[] {
+  const team = state.teams[teamId];
+  return (state.auction.retainedByTeam[teamId] ?? []).filter(
+    (id) => team.squadIds.includes(id) && state.players[id]?.contract.teamId === teamId && !state.players[id]?.isRetired,
+  );
+}
+
+function retentionStats(state: GameState, teamId: string, kept: string[]) {
+  const team = state.teams[teamId];
+  const keptSet = new Set(kept);
+  const releasedSalary = team.squadIds.filter((id) => !keptSet.has(id)).reduce((s, id) => s + (state.players[id]?.contract.salaryCr ?? 0), 0);
+  return {
+    size: kept.length,
+    overseas: kept.filter((id) => state.players[id]?.isOverseas).length,
+    purse: team.finances.purseRemainingCr + releasedSalary,
+  };
+}
+
+/**
+ * MINI auctions: the squad you take into the auction must fit the rules. Trades made before the auction
+ * may break them (that is allowed); this lists what must be fixed by releasing players.
+ */
+export function getRetentionProblems(state: GameState, teamId: string): RetentionProblem[] {
+  if (state.auction.type !== 'MINI' || !state.teams[teamId]) return [];
+  const st = retentionStats(state, teamId, validRetained(state, teamId));
+  const out: RetentionProblem[] = [];
+  if (st.size > MAX_SQUAD_SIZE) out.push({ code: 'SQUAD', message: `Squad has ${st.size} players — release ${st.size - MAX_SQUAD_SIZE} (max ${MAX_SQUAD_SIZE}).` });
+  if (st.overseas > MAX_OVERSEAS) out.push({ code: 'OVERSEAS', message: `${st.overseas} overseas players — release ${st.overseas - MAX_OVERSEAS} (max ${MAX_OVERSEAS}).` });
+  if (st.purse < -0.01) out.push({ code: 'PURSE', message: `Purse would be ₹${st.purse.toFixed(1)} Cr — release salary worth at least ₹${(-st.purse).toFixed(1)} Cr.` });
+  return out;
+}
+
+/** Releases the least valuable players until a MINI squad fits squad size, overseas cap and purse. */
+function enforceRetentionLimits(state: GameState, teamId: string, kept: Set<string>): string[] {
+  if (state.auction.type !== 'MINI') return [];
+  const removed: string[] = [];
+  const value = (id: string) => {
+    const p = state.players[id];
+    return getPlayerOverall(p) + (p.age <= 23 ? 3 : 0) - p.contract.salaryCr * 0.8;
+  };
+  const dropWorst = (ids: string[]) => {
+    const worst = [...ids].sort((a, b) => value(a) - value(b))[0];
+    if (!worst) return false;
+    kept.delete(worst);
+    removed.push(worst);
+    return true;
+  };
+  let guard = 0;
+  while (guard++ < 60) {
+    const st = retentionStats(state, teamId, [...kept]);
+    if (st.size > MAX_SQUAD_SIZE) { if (!dropWorst([...kept])) break; continue; }
+    if (st.overseas > MAX_OVERSEAS) { if (!dropWorst([...kept].filter((id) => state.players[id]?.isOverseas))) break; continue; }
+    if (st.purse < -0.01) { if (!dropWorst([...kept])) break; continue; }
+    break;
+  }
+  return removed;
+}
+
 export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededRNG, autoRetainUser = false): void {
   const auction = state.auction;
+  repairSquadIntegrity(state);
 
   // AI teams pick their retentions (and the user's team too, when auto-completing without having chosen any)
   for (const team of Object.values(state.teams)) {
@@ -400,7 +502,21 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
     }
 
     const maxKeepAllowed = auction.type === 'MEGA' ? 5 : MAX_SQUAD_SIZE;
-    const keptIds = new Set((auction.retainedByTeam[team.id] ?? []).slice(0, maxKeepAllowed));
+    // Only players who really are on this squad can be kept (trades during the window change squads).
+    const keptIds = new Set(validRetained(state, team.id).slice(0, maxKeepAllowed));
+    // Trades before the auction may break purse / overseas / squad limits; fix what is still broken.
+    const autoReleased = enforceRetentionLimits(state, team.id, keptIds);
+    if (autoReleased.length > 0 && team.id === state.userTeamId) {
+      state.inbox.unshift({
+        id: `msg_retention_autofix_${state.clock.seasonNumber}`,
+        day: state.clock.day,
+        seasonNumber: state.clock.seasonNumber,
+        category: 'AUCTION',
+        title: 'Squad adjusted before the auction',
+        body: `Your retained squad broke the purse / overseas / squad-size rules, so these players were released to the auction: ${autoReleased.map((id) => state.players[id]?.name).join(', ')}. You keep RTM rights where the auction allows.`,
+        isRead: false,
+      });
+    }
     const releasedIds = team.squadIds.filter((id) => !keptIds.has(id));
 
     // Release non-retained players to auction pool & refund salary in MINI auction

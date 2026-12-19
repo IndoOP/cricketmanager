@@ -15,10 +15,16 @@ export const DEVELOPMENT_CONFIG = {
   matchXpPerBallFaced: 0.08,
   matchXpPerBallBowled: 0.12,
   matchPlayoffBonusXp: 2,
-  retirementStartAge: 34, // retirement only becomes possible after this age...
-  retirementSlope: 0.07,  // ...and rises 7% per year (35: 7%, 38: 28%, 40: 42%)
-  forcedRetirementAge: 43,
+  retirementStartAge: 32, // retirement becomes possible after this age...
+  retirementSlope: 0.10,  // ...and rises 10% per year (33: 10%, 35: 30%, 38: 60%)
+  forcedRetirementAge: 41,
   minYouthIntake: 20,
+} as const;
+
+export const CAMP_CONFIG = {
+  /** XP a normal-intensity camp adds (about six weeks of daily training). */
+  baseXp: 45,
+  heavyInjuryChance: 0.05,
 } as const;
 
 export const FATIGUE_CONFIG = {
@@ -853,4 +859,69 @@ export function resolvePlayerConversation(
     ok: true,
     outcomeText: `${player.name} made available for trade (10% reduced asking price).`,
   };
+}
+
+function campMultipliers(team: Team, plan: PlayerTrainingPlan, player: Player) {
+  const head = team.staff.find((x) => x.role === 'HEAD_COACH')?.rating ?? 70;
+  const bat = team.staff.find((x) => x.role === 'BATTING_COACH')?.rating ?? 70;
+  const bowl = team.staff.find((x) => x.role === 'BOWLING_COACH')?.rating ?? 70;
+  const field = team.staff.find((x) => x.role === 'FIELDING_COACH')?.rating ?? 70;
+  const fit = team.staff.find((x) => x.role === 'FITNESS_COACH')?.rating ?? 70;
+  const coach = 1 + (getRelevantCoachRating(plan.focus, head, bat, bowl, field, fit) - 70) * 0.008;
+  const facilityLevel = player.age <= 21 ? team.facilities.academy : team.facilities.trainingGround;
+  const facility = 1 + 0.06 * (facilityLevel - 1);
+  return { coach, facility, intensity: DEVELOPMENT_CONFIG.intensityMult[plan.intensity] };
+}
+
+/** Rough expected OVR gain from the camp for the planning screen (the real result adds randomness). */
+export function estimateCampGain(team: Team, player: Player): number {
+  const plan = team.trainingPlans[player.id] ?? { playerId: player.id, focus: 'NONE' as TrainingFocus, intensity: 'NORMAL' as const };
+  if (plan.focus === 'REST') return 0;
+  const room = Math.max(0, player.hidden.potential - getPlayerOverall(player));
+  if (room === 0) return 0;
+  const m = campMultipliers(team, plan, player);
+  const xp = CAMP_CONFIG.baseXp * m.intensity * m.coach * m.facility;
+  const ageRate = player.age <= 21 ? 1.0 : player.age <= 24 ? 0.78 : player.age <= 27 ? 0.5 : player.age <= 30 ? 0.25 : 0.08;
+  const ovr = getPlayerOverall(player);
+  let gain = (xp / DEVELOPMENT_CONFIG.xpDivisor) * ageRate * (player.hidden.developmentRate / 70) * Math.min(1, room / 10);
+  if (ovr >= 82) gain *= 0.35; else if (ovr >= 76) gain *= 0.65;
+  return Math.round(Math.min(gain, room) * 10) / 10;
+}
+
+/**
+ * Off-season camp: every player trains to his plan (focus + intensity) for a few weeks.
+ * REST freshens people up, HEAVY camps grow faster but can injure or sour low-professionalism players.
+ */
+export function runOffSeasonCamp(state: GameState, rng: SeededRNG): void {
+  for (const team of Object.values(state.teams)) {
+    const medicalBonus = team.facilities.medicalCenter * 0.08;
+    for (const pid of team.squadIds) {
+      const p = state.players[pid];
+      if (!p || p.isRetired) continue;
+      const plan: PlayerTrainingPlan = team.trainingPlans[pid] ?? { playerId: pid, focus: 'NONE', intensity: 'NORMAL' };
+      if (plan.focus === 'REST') {
+        p.morale = Math.min(99, p.morale + 4);
+        p.happiness = Math.min(99, p.happiness + 2);
+        p.physical.fitness = Math.min(100, p.physical.fitness + 3);
+        continue;
+      }
+      const m = campMultipliers(team, plan, p);
+      p.xp = (p.xp ?? 0) + CAMP_CONFIG.baseXp * m.intensity * m.coach * m.facility;
+      if (plan.focus === 'FITNESS') p.physical.fitness = Math.min(100, p.physical.fitness + 4);
+
+      if (plan.intensity === 'HEAVY') {
+        if (p.hidden.professionalism < 45) p.happiness = Math.max(5, p.happiness - 3);
+        const risk = CAMP_CONFIG.heavyInjuryChance * (p.physical.injuryProneness / 50) * (1 - medicalBonus * 0.5);
+        if (!p.injury && rng.chance(risk)) {
+          const inj = rng.pick(INJURY_TYPES.filter((i) => i.severity === 'MINOR'));
+          const days = rng.int(inj.minDays, inj.maxDays);
+          p.injury = { type: inj.type, severity: inj.severity, daysRemaining: days, totalDays: days };
+        }
+      } else if (plan.intensity === 'LIGHT') {
+        p.morale = Math.min(99, p.morale + 1);
+      }
+    }
+  }
+  // Convert the camp XP into rating gains with the same rules as the season (potential, age, mentors...).
+  processMonthlyDevelopment(state, rng);
 }

@@ -18,6 +18,27 @@ import { gameEvents } from './eventBus';
 const FAIRNESS_MIN = 0.90; // offered package must be worth at least 90% of what is requested
 const FAIRNESS_MAX = 1.12; // ...and at most 112% (keeps offers "fair", not lopsided)
 const CASH_VALUE_CAP = 0.20; // cash can bridge at most 20% of requested value
+export interface TradeOptions {
+  /** Teams that must satisfy purse / squad / overseas limits even before the auction (AI-initiated deals). */
+  strictTeamIds?: string[];
+  /** false when the caller already holds a proposal record for this deal (accepting a pending offer). */
+  record?: boolean;
+}
+
+/**
+ * Before the auction (retention window and the off-season) clubs may trade freely and fix purse,
+ * overseas and squad-size problems afterwards by releasing players; those limits are enforced when
+ * retentions are confirmed. Once the auction is done the limits apply to every trade again.
+ */
+export function isPreAuction(state: GameState): boolean {
+  return !!state.offSeason || (state.auction.isActive && state.auction.phase === 'RETENTION');
+}
+
+/** AI clubs never rely on the pre-auction relaxation: they must stay valid when THEY initiate a deal. */
+export function aiStrict(state: GameState, ...teamIds: string[]): TradeOptions {
+  return { strictTeamIds: teamIds.filter((id) => !state.teams[id]?.isUserControlled) };
+}
+
 const MAX_AI_OFFERS_PER_ROUND = 4;
 const MAX_PENDING_OFFERS_TO_USER = 3;
 const OFFER_COOLDOWN_DAYS = 3;
@@ -174,6 +195,7 @@ function validateTradeDetails(
   offeredIds: string[],
   requestedIds: string[],
   cashCr: number,
+  opts: TradeOptions = {},
 ): { ok: boolean; error?: string } {
   const fromTeam = state.teams[fromTeamId];
   const toTeam = state.teams[toTeamId];
@@ -207,19 +229,21 @@ function validateTradeDetails(
   }
   const offeredSalary = offeredIds.reduce((s, id) => s + (state.players[id]?.contract.salaryCr ?? 0), 0);
   const requestedSalary = requestedIds.reduce((s, id) => s + (state.players[id]?.contract.salaryCr ?? 0), 0);
+  const pre = isPreAuction(state);
+  const relaxed = (teamId: string) => pre && !(opts.strictTeamIds ?? []).includes(teamId);
   const newFromPurse = fromTeam.finances.purseRemainingCr + offeredSalary - requestedSalary - cashCr;
   const newToPurse = toTeam.finances.purseRemainingCr + requestedSalary - offeredSalary + cashCr;
-  if (newFromPurse < -0.01) return { ok: false, error: `${fromTeam.shortName} purse would go negative.` };
-  if (newToPurse < -0.01) return { ok: false, error: `${toTeam.shortName} cannot absorb the salary.` };
+  if (!relaxed(fromTeamId) && newFromPurse < -0.01) return { ok: false, error: `${fromTeam.shortName} purse would go negative.` };
+  if (!relaxed(toTeamId) && newToPurse < -0.01) return { ok: false, error: `${toTeam.shortName} cannot absorb the salary.` };
   const newFromSquad = fromTeam.squadIds.filter((id) => !offeredIds.includes(id)).concat(requestedIds);
   const newToSquad = toTeam.squadIds.filter((id) => !requestedIds.includes(id)).concat(offeredIds);
-  if (newFromSquad.length > MAX_SQUAD_SIZE || newToSquad.length > MAX_SQUAD_SIZE) {
+  if ((!relaxed(fromTeamId) && newFromSquad.length > MAX_SQUAD_SIZE) || (!relaxed(toTeamId) && newToSquad.length > MAX_SQUAD_SIZE)) {
     return { ok: false, error: 'Squad would exceed 25 players.' };
   }
   const fromOverseas = newFromSquad.filter((id) => state.players[id]?.isOverseas).length;
   const toOverseas = newToSquad.filter((id) => state.players[id]?.isOverseas).length;
-  if (fromOverseas > MAX_OVERSEAS) return { ok: false, error: `${fromTeam.shortName} would exceed overseas cap.` };
-  if (toOverseas > MAX_OVERSEAS) return { ok: false, error: `${toTeam.shortName} would exceed overseas cap.` };
+  if (!relaxed(fromTeamId) && fromOverseas > MAX_OVERSEAS) return { ok: false, error: `${fromTeam.shortName} would exceed overseas cap.` };
+  if (!relaxed(toTeamId) && toOverseas > MAX_OVERSEAS) return { ok: false, error: `${toTeam.shortName} would exceed overseas cap.` };
   if (newFromSquad.length < Math.min(MIN_SQUAD_SIZE, fromTeam.squadIds.length)) {
     return { ok: false, error: `${fromTeam.shortName} would drop below ${MIN_SQUAD_SIZE} players.` };
   }
@@ -250,10 +274,11 @@ export function evaluateTradeFairness(
   offeredIds: string[],
   requestedIds: string[],
   cashCr: number,
+  opts: TradeOptions = {},
 ): { ok: boolean; reason: string; fairness: number; offeredVal: number; requestedVal: number } {
   const fromTeam = state.teams[fromTeamId];
   const toTeam = state.teams[toTeamId];
-  const validation = validateTradeDetails(state, fromTeamId, toTeamId, offeredIds, requestedIds, cashCr);
+  const validation = validateTradeDetails(state, fromTeamId, toTeamId, offeredIds, requestedIds, cashCr, opts);
   if (!validation.ok) return { ok: false, reason: validation.error!, fairness: 0, offeredVal: 0, requestedVal: 0 };
 
   const offeredVal = offeredIds.reduce((s, id) => s + getTradePlayerValue(state.players[id]!), 0);
@@ -350,8 +375,9 @@ export function executeTrade(
   offeredIds: string[],
   requestedIds: string[],
   cashCr: number,
+  opts: TradeOptions = {},
 ): { ok: boolean; reason: string } {
-  const validation = validateTradeDetails(state, fromTeamId, toTeamId, offeredIds, requestedIds, cashCr) as ValidatedTrade;
+  const validation = validateTradeDetails(state, fromTeamId, toTeamId, offeredIds, requestedIds, cashCr, opts) as ValidatedTrade;
   if (!validation.ok) return { ok: false, reason: validation.error! };
 
   const fromTeam = state.teams[fromTeamId]!;
@@ -395,18 +421,34 @@ export function executeTrade(
   strip(fromTeam, offeredIdsUnique);
   strip(toTeam, requestedIdsUnique);
 
-  const proposal: TradeProposal = {
-    id: `trade_${state.clock.day}_${state.tradeProposals.length + 1}`,
-    fromTeamId,
-    toTeamId,
-    offeredPlayerIds: offeredIdsUnique,
-    requestedPlayerIds: requestedIdsUnique,
-    cashAdjustmentCr: cashCr2,
-    status: 'ACCEPTED',
-    dayCreated: state.clock.day,
-    kind: dealKind(offeredIdsUnique, requestedIdsUnique),
-  };
-  state.tradeProposals.unshift(proposal);
+  // During the retention window the auction keeps a "retained" list per club. Keep it in step with
+  // the squads, otherwise traded players come back (duplicated) or acquired players are released.
+  if (state.auction.isActive && state.auction.phase === 'RETENTION') {
+    const rb = state.auction.retainedByTeam;
+    const drop = (teamId: string, ids: string[]) => {
+      if (rb[teamId]) rb[teamId] = rb[teamId].filter((x) => !ids.includes(x));
+    };
+    const add = (teamId: string, ids: string[]) => {
+      if (state.auction.type !== 'MINI') return; // MEGA: the manager picks retentions explicitly
+      rb[teamId] = Array.from(new Set([...(rb[teamId] ?? []), ...ids]));
+    };
+    drop(fromTeamId, offeredIdsUnique); drop(toTeamId, requestedIdsUnique);
+    add(fromTeamId, requestedIdsUnique); add(toTeamId, offeredIdsUnique);
+  }
+
+  if (opts.record !== false) {
+    state.tradeProposals.unshift({
+      id: `trade_${state.clock.day}_${state.tradeProposals.length + 1}`,
+      fromTeamId,
+      toTeamId,
+      offeredPlayerIds: offeredIdsUnique,
+      requestedPlayerIds: requestedIdsUnique,
+      cashAdjustmentCr: cashCr2,
+      status: 'ACCEPTED',
+      dayCreated: state.clock.day,
+      kind: dealKind(offeredIdsUnique, requestedIdsUnique),
+    });
+  }
   gameEvents.emit('TRADE_COMPLETED', { fromTeamId, toTeamId });
 
   return { ok: true, reason: `Trade completed between ${fromTeam.shortName} and ${toTeam.shortName}.` };
@@ -435,6 +477,7 @@ export function respondToTradeOffer(
     proposal.offeredPlayerIds,
     proposal.requestedPlayerIds,
     proposal.cashAdjustmentCr,
+    { ...aiStrict(state, proposal.fromTeamId, proposal.toTeamId), record: false },
   );
   if (!res.ok) {
     proposal.status = 'REJECTED';
@@ -559,7 +602,7 @@ function buildAiOfferTo(
         fromTeamId: team.id, toTeamId: target.id, offeredIds: [], requestedIds: [reqP.id], cashCr: price,
         note: `${team.shortName} are prepared to pay ₹${price.toFixed(1)} Cr cash for ${reqP.name} (${formatRoleShort(reqP)}).`,
       };
-      if (evaluateTradeFairness(state, plan.fromTeamId, plan.toTeamId, [], plan.requestedIds, price).ok) return plan;
+      if (evaluateTradeFairness(state, plan.fromTeamId, plan.toTeamId, [], plan.requestedIds, price, aiStrict(state, plan.fromTeamId, plan.toTeamId)).ok) return plan;
     } else if (shape === 'SWAP') {
       const offeredId = pickSparePlayer(state, team.id, [wantedRole]);
       if (!offeredId) continue;
@@ -567,7 +610,7 @@ function buildAiOfferTo(
       const gap = reqVal - getTradePlayerValue(offP);
       let cash = gap > 0 ? Math.min(5, roundTo(gap * 0.06 * (10 / 10))) : -Math.min(5, roundTo(-gap * 0.06));
       for (let attempt = 0; attempt < 2; attempt++) {
-        const res = evaluateTradeFairness(state, team.id, target.id, [offeredId], [reqP.id], cash);
+        const res = evaluateTradeFairness(state, team.id, target.id, [offeredId], [reqP.id], cash, aiStrict(state, team.id, target.id));
         if (res.ok) {
           return {
             fromTeamId: team.id, toTeamId: target.id, offeredIds: [offeredId], requestedIds: [reqP.id], cashCr: cash,
@@ -587,7 +630,7 @@ function buildAiOfferTo(
       const offered = [first, second];
       const sum = offered.reduce((s, id) => s + getTradePlayerValue(state.players[id]!), 0);
       const cash = sum < reqVal ? Math.min(5, roundTo((reqVal - sum) / 10)) : 0;
-      if (evaluateTradeFairness(state, team.id, target.id, offered, [reqP.id], cash).ok) {
+      if (evaluateTradeFairness(state, team.id, target.id, offered, [reqP.id], cash, aiStrict(state, team.id, target.id)).ok) {
         const names = offered.map((id) => state.players[id]!.name).join(' & ');
         return {
           fromTeamId: team.id, toTeamId: target.id, offeredIds: offered, requestedIds: [reqP.id], cashCr: cash,
@@ -619,10 +662,10 @@ export function expireStaleTradeOffers(state: GameState): number {
  * Clubs with holes shop around; the user's club is a first-class target, especially for players
  * the user has listed as available.
  */
-export function generateAiTradeOffers(state: GameState, rng: SeededRNG): TradeProposal[] {
+export function generateAiTradeOffers(state: GameState, rng: SeededRNG, force = false): TradeProposal[] {
   if (!state.tradeWindowOpen || state.auction.isActive) return [];
   const stamp = state.clock.seasonNumber * 1000 + state.clock.day;
-  if (state.aiTradeOffersLastDay !== undefined && stamp - state.aiTradeOffersLastDay < OFFER_COOLDOWN_DAYS) return [];
+  if (!force && state.aiTradeOffersLastDay !== undefined && stamp - state.aiTradeOffersLastDay < OFFER_COOLDOWN_DAYS) return [];
   state.aiTradeOffersLastDay = stamp;
   state.aiTradeOffersSeason = state.clock.seasonNumber;
 
@@ -705,6 +748,7 @@ export function autoRespondAiOffers(state: GameState, rng: SeededRNG): number {
       proposal.offeredPlayerIds,
       proposal.requestedPlayerIds,
       proposal.cashAdjustmentCr,
+      aiStrict(state, proposal.fromTeamId, proposal.toTeamId),
     );
     let accept = fairness.ok;
     if (accept) {
@@ -715,7 +759,7 @@ export function autoRespondAiOffers(state: GameState, rng: SeededRNG): number {
       accept = fillsHole || rng.chance(0.7);
     }
     if (accept) {
-      const res = executeTrade(state, proposal.fromTeamId, proposal.toTeamId, proposal.offeredPlayerIds, proposal.requestedPlayerIds, proposal.cashAdjustmentCr);
+      const res = executeTrade(state, proposal.fromTeamId, proposal.toTeamId, proposal.offeredPlayerIds, proposal.requestedPlayerIds, proposal.cashAdjustmentCr, { ...aiStrict(state, proposal.fromTeamId, proposal.toTeamId), record: false });
       if (res.ok) proposal.status = 'ACCEPTED';
       else proposal.status = 'REJECTED';
     } else {

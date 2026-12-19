@@ -24,6 +24,7 @@ import {
   Sparkles,
   Download,
   MoreHorizontal,
+  CalendarCheck,
 } from 'lucide-react';
 import { NavTab, useGameStore } from '../state/gameStore';
 import { formatGameDate } from '../engine/clock';
@@ -52,6 +53,7 @@ const FixturesStandingsScreen = lazy(() =>
 const StatsAnalysisScreen = lazy(() =>
   import('./screens/StatsAnalysisScreen').then((m) => ({ default: m.StatsAnalysisScreen }))
 );
+const OffSeasonScreen = lazy(() => import('./screens/OffSeasonScreen').then((m) => ({ default: m.OffSeasonScreen })));
 const FinancesClubScreen = lazy(() =>
   import('./screens/FinancesClubScreen').then((m) => ({ default: m.FinancesClubScreen }))
 );
@@ -66,6 +68,7 @@ const NAV_GROUPS: NavGroup[] = [
     group: 'Club',
     items: [
       { id: 'DASHBOARD', label: "Manager's Desk", icon: LayoutDashboard },
+      { id: 'OFFSEASON', label: 'Off-Season', icon: CalendarCheck },
       { id: 'INBOX', label: 'Inbox', icon: Mail },
       { id: 'CLUB', label: 'Club & Records', icon: Trophy },
       { id: 'FINANCES', label: 'Finances', icon: Wallet },
@@ -276,7 +279,7 @@ export default function App() {
                 {group.group}
               </div>
               <div className="space-y-0.5">
-                {group.items.map((item) => {
+                {group.items.filter((item) => item.id !== 'OFFSEASON' || !!game.offSeason).map((item) => {
                   const Icon = item.icon;
                   const active = activeTab === item.id;
                   return (
@@ -447,6 +450,7 @@ export default function App() {
         <main className="min-w-0 flex-1 p-2.5 pb-[calc(64px+env(safe-area-inset-bottom))] sm:p-4 lg:p-5 lg:pb-6 animate-fade-in" key={activeTab}>
           <Suspense fallback={<SkeletonCard />}>
             {activeTab === 'DASHBOARD' && <DashboardScreen />}
+            {activeTab === 'OFFSEASON' && <OffSeasonScreen />}
             {activeTab === 'INBOX' && <InboxScreen />}
             {activeTab === 'SQUAD' && <SquadScreen />}
             {activeTab === 'TACTICS' && <TacticsTrainingScreen initialSubTab="TACTICS" />}
@@ -491,7 +495,7 @@ export default function App() {
 
       <BottomSheet open={mobileSheet === 'more'} onClose={() => setMobileSheet(null)} title="More screens">
         <div className="grid grid-cols-2 gap-2">
-          {(['TACTICS', 'TRAINING', 'SCOUTING', 'STATS', 'FIXTURES', 'FINANCES', 'CLUB', 'INBOX'] as NavTab[]).map((id) => {
+          {((game?.offSeason ? ['OFFSEASON', 'TACTICS', 'TRAINING', 'SCOUTING', 'STATS', 'FIXTURES', 'FINANCES', 'CLUB', 'INBOX'] : ['TACTICS', 'TRAINING', 'SCOUTING', 'STATS', 'FIXTURES', 'FINANCES', 'CLUB', 'INBOX']) as NavTab[]).map((id) => {
             const item = FLAT_NAV.find((entry) => entry.id === id)!;
             const Icon = item.icon;
             return <button key={id} onClick={() => { setActiveTab(id); setMobileSheet(null); }} className="tap active:scale-[0.98] flex items-center gap-2 rounded-xl bg-slate-800/70 px-3 py-2 text-left text-xs font-semibold text-slate-100 focus-visible:ring-2 focus-visible:ring-rose-300"><Icon className="h-4 w-4 shrink-0 text-rose-400" /><span className="truncate">{item.label}</span></button>;

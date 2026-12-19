@@ -8,7 +8,7 @@ import { SeededRNG } from './rng';
 import { getPlayerOverall, isBowlerOption, recomputePurse } from './playerUtils';
 import { MAX_OVERSEAS, MAX_SQUAD_SIZE } from './auctionEngine';
 import {
-  analyzeSquadHoles, cashValueCr, computeLeagueSeasonContext, evaluateTradeFairness, executeTrade, expireStaleTradeOffers,
+  aiStrict, analyzeSquadHoles, cashValueCr, computeLeagueSeasonContext, evaluateTradeFairness, executeTrade, expireStaleTradeOffers,
 } from './tradeEngine';
 import { syncFreeAgentPool } from './scoutingEngine';
 import { gameEvents } from './eventBus';
@@ -197,8 +197,9 @@ function tryCashMove(state: GameState, destId: string, pid: string): boolean {
   const base = cashValueCr(p);
   for (const mult of [0.9, 1.05, 1.25]) {
     const price = Math.round(base * mult * 10) / 10;
-    if (evaluateTradeFairness(state, destId, club, [], [pid], price).ok) {
-      return executeTrade(state, destId, club, [], [pid], price).ok;
+    const strict = aiStrict(state, destId, club);
+    if (evaluateTradeFairness(state, destId, club, [], [pid], price, strict).ok) {
+      return executeTrade(state, destId, club, [], [pid], price, strict).ok;
     }
   }
   return false;
@@ -258,12 +259,12 @@ function windowOpen(state: GameState): boolean {
   return state.tradeWindowOpen && (!state.auction.isActive || state.auction.phase === 'RETENTION');
 }
 
-export function processPlayerMoves(state: GameState, rng: SeededRNG): PlayerMoveRequest[] {
+export function processPlayerMoves(state: GameState, rng: SeededRNG, force = false): PlayerMoveRequest[] {
   state.moveRequests ??= [];
   expireMoveRequests(state);
   if (!windowOpen(state)) return [];
   const stamp = state.clock.seasonNumber * 1000 + state.clock.day;
-  if (state.moveRoundLastDay !== undefined && stamp - state.moveRoundLastDay < ROUND_COOLDOWN_DAYS) return [];
+  if (!force && state.moveRoundLastDay !== undefined && stamp - state.moveRoundLastDay < ROUND_COOLDOWN_DAYS) return [];
   state.moveRoundLastDay = stamp;
 
   const ctx = buildCtx(state);

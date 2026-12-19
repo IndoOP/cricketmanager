@@ -27,6 +27,7 @@ import { autoPickPlayingXI } from '../data/dbLoader';
 import {
   fastForwardAuction,
   finalizeRetentionsAndStartAuction,
+  getRetentionProblems,
   MAX_OVERSEAS,
   MAX_SQUAD_SIZE,
   placeAuctionBid,
@@ -46,6 +47,7 @@ import {
   respondToTradeOffer as engineRespondToTradeOffer,
 } from '../engine/tradeEngine';
 import { resolveMoveRequest as engineResolveMove, approachPlayer as engineApproachPlayer } from '../engine/playerMoveEngine';
+import { advanceOffSeason as engineAdvanceOffSeason } from '../engine/seasonEngine';
 import { autoAssignBenchTraining, resolvePlayerConversation } from '../engine/trainingEngine';
 import { persistSaveSlot } from './saveDb';
 import { migrateGameState } from './migrations';
@@ -62,7 +64,8 @@ export type NavTab =
   | 'FIXTURES'
   | 'STATS'
   | 'FINANCES'
-  | 'CLUB';
+  | 'CLUB'
+  | 'OFFSEASON';
 
 interface GameStore {
   game: GameState | null;
@@ -93,6 +96,7 @@ interface GameStore {
   saveCurrentGame: () => Promise<void>;
 
   advanceDay: () => void;
+  advanceOffSeason: () => void;
   simToNextEvent: () => void;
   quickSimFixture: (fixtureId: string) => void;
   commitMatchResult: (fixtureId: string, result: MatchResult) => void;
@@ -242,7 +246,7 @@ export const useGameStore = create<GameStore>()(
     const hasActiveLive = Boolean(restoredLive && !restoredLive.finishedResult);
     set({
       game: migrated,
-      activeTab: hasActiveLive ? 'MATCH_CENTER' : 'DASHBOARD',
+      activeTab: hasActiveLive ? 'MATCH_CENTER' : state.offSeason ? 'OFFSEASON' : 'DASHBOARD',
       selectedPlayerId: null,
       activeMatchFixtureId: hasActiveLive ? restoredLive!.matchId : null,
       lastMatchResult: null,
@@ -266,8 +270,17 @@ export const useGameStore = create<GameStore>()(
     }
     const current = get().game;
     if (!current) return;
+    if (current.offSeason) {
+      set({ activeTab: 'OFFSEASON', toast: 'The off-season is in progress — finish it before the next season starts.' });
+      return;
+    }
     const draft = structuredClone(current);
-    const { pendingUserMatchFixtureId } = advanceSingleDay(draft, false);
+    const { pendingUserMatchFixtureId } = advanceSingleDay(draft, false, true);
+    if (draft.offSeason) {
+      set({ game: draft, activeTab: 'OFFSEASON', toast: 'Season complete! Time to review your players and plan the off-season camp.' });
+      persistSaveSlot(draft).catch(() => {});
+      return;
+    }
     if (pendingUserMatchFixtureId) {
       set({
         game: draft,
@@ -287,6 +300,21 @@ export const useGameStore = create<GameStore>()(
     }
   },
 
+  advanceOffSeason: () => {
+    const current = get().game;
+    if (!current?.offSeason) return;
+    const draft = structuredClone(current);
+    const rng = new SeededRNG(draft.rngState);
+    const finished = engineAdvanceOffSeason(draft, rng);
+    draft.rngState = rng.getState();
+    if (finished) {
+      set({ game: draft, activeTab: 'AUCTION', toast: `Season ${draft.clock.seasonNumber} begins — retention window is open.` });
+    } else {
+      set({ game: draft });
+    }
+    persistSaveSlot(draft).catch(() => {});
+  },
+
   simToNextEvent: () => {
     const live = get().liveMatch;
     if (live && !live.finishedResult) {
@@ -295,6 +323,10 @@ export const useGameStore = create<GameStore>()(
     }
     const current = get().game;
     if (!current) return;
+    if (current.offSeason) {
+      set({ activeTab: 'OFFSEASON', toast: 'The off-season is in progress — finish it before the next season starts.' });
+      return;
+    }
 
     if (typeof Worker !== 'undefined') {
       set({ simProgress: { active: true, pct: 5, label: 'Simulating...' } });
@@ -307,7 +339,9 @@ export const useGameStore = create<GameStore>()(
           } else if (msg.type === 'DONE') {
             worker.terminate();
             const draft = msg.state;
-            if (draft.clock.day === 6 && draft.auction.isActive) {
+            if (draft.offSeason) {
+              set({ game: draft, activeTab: 'OFFSEASON', toast: 'Season complete! Time to review your players and plan the off-season camp.', simProgress: null });
+            } else if (draft.clock.day === 6 && draft.auction.isActive) {
               set({ game: draft, activeTab: 'AUCTION', toast: 'Auction Day!', simProgress: null });
             } else if (msg.pendingUserMatchFixtureId) {
               set({
@@ -341,13 +375,16 @@ export const useGameStore = create<GameStore>()(
         set({ game: draft, activeTab: 'AUCTION', toast: 'Auction Day!' });
         return;
       }
-      const res = advanceSingleDay(draft, false);
+      const res = advanceSingleDay(draft, false, true);
+      if (draft.offSeason) break;
       if (res.pendingUserMatchFixtureId) {
         pendingId = res.pendingUserMatchFixtureId;
         break;
       }
     }
-    if (pendingId) {
+    if (draft.offSeason) {
+      set({ game: draft, activeTab: 'OFFSEASON', toast: 'Season complete! Time to review your players and plan the off-season camp.' });
+    } else if (pendingId) {
       set({
         game: draft,
         activeMatchFixtureId: pendingId,
@@ -396,8 +433,8 @@ export const useGameStore = create<GameStore>()(
     applyMatchResultToState(draft, fix, res, rng);
     draft.rngState = rng.getState();
     draft.liveMatch = null;
-    advanceSingleDay(draft, true);
-    set({ game: draft, lastMatchResult: res, activeMatchFixtureId: fixtureId, liveMatch: null });
+    advanceSingleDay(draft, true, true);
+    set({ game: draft, lastMatchResult: res, activeMatchFixtureId: fixtureId, liveMatch: null, ...(draft.offSeason ? { activeTab: 'OFFSEASON' as const } : {}) });
     persistSaveSlot(draft).catch(() => {});
   },
 
@@ -411,8 +448,8 @@ export const useGameStore = create<GameStore>()(
     applyMatchResultToState(draft, fix, result, rng);
     draft.rngState = rng.getState();
     draft.liveMatch = null;
-    advanceSingleDay(draft, true);
-    set({ game: draft, lastMatchResult: result, activeMatchFixtureId: fixtureId, liveMatch: null });
+    advanceSingleDay(draft, true, true);
+    set({ game: draft, lastMatchResult: result, activeMatchFixtureId: fixtureId, liveMatch: null, ...(draft.offSeason ? { activeTab: 'OFFSEASON' as const } : {}) });
     persistSaveSlot(draft).catch(() => {});
   },
 
@@ -663,6 +700,14 @@ export const useGameStore = create<GameStore>()(
   },
 
   confirmRetentions: () => {
+    const cur = get().game;
+    if (cur) {
+      const problems = getRetentionProblems(cur, cur.userTeamId);
+      if (problems.length > 0) {
+        set({ toast: `Fix your squad first: ${problems.map((p) => p.message).join(' ')}` });
+        return;
+      }
+    }
     mutateGame(get, set, (draft) => {
       const rng = new SeededRNG(draft.rngState);
       finalizeRetentionsAndStartAuction(draft, rng);

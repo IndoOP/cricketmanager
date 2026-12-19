@@ -16,12 +16,13 @@ import { syncPlayerRatingsFromCareerStats } from './statsRatingEngine';
 import { getPhaseForDay, isTrainingDay, SEASON_SCHEDULE } from './clock';
 import { simulateMatch, venueMatchesPlayed } from './matchEngine';
 import { phaseOf } from './ballModel';
-import { applyPostMatchCondition, ensureGroomingState, processDailyTeamCondition, processMonthlyDevelopment, processOffSeasonProgression } from './trainingEngine';
+import { applyPostMatchCondition, ensureGroomingState, processDailyTeamCondition, processMonthlyDevelopment, processOffSeasonProgression, runOffSeasonCamp } from './trainingEngine';
 import { evaluatePlayerTags } from './tags';
 import { generateYouthIntake, processDailyScouting, syncFreeAgentPool } from './scoutingEngine';
 import { fastForwardAuction, prepareRetentionPhase } from './auctionEngine';
 import { createEmptySeasonStats } from './playerUtils';
 import { processPlayerMoves } from './playerMoveEngine';
+import { ALL_RATING_KEYS, getPlayerAttr } from './ratingLayers';
 import { generateAiTradeOffers, autoRespondAiOffers, assignAiTrainingPlans, expireStaleTradeOffers } from './tradeEngine';
 import { gameEvents } from './eventBus';
 import { computeSeasonAwards, evaluateAchievements } from './legacyEngine';
@@ -666,9 +667,16 @@ export function generatePlayoffFixturesIfNeeded(state: GameState): void {
   });
 }
 
-export function advanceSingleDay(state: GameState, autoSimUserMatch = false): {
+export function advanceSingleDay(
+  state: GameState,
+  autoSimUserMatch = false,
+  /** Interactive play: stop at the end of the season so the manager can work through the off-season. */
+  pauseForOffSeason = false,
+): {
   pendingUserMatchFixtureId: string | null;
 } {
+  // The calendar is frozen while the off-season is being worked through.
+  if (state.offSeason) return { pendingUserMatchFixtureId: null };
   const rng = new SeededRNG(state.rngState);
 
   // If today has an unplayed user match and not autoSimUserMatch, pause and notify UI
@@ -770,7 +778,8 @@ export function advanceSingleDay(state: GameState, autoSimUserMatch = false): {
 
   // End of season rollover
   if (state.clock.day >= SEASON_SCHEDULE.SEASON_END_DAY) {
-    finalizeSeasonAndStartNext(state, rng);
+    if (pauseForOffSeason) beginOffSeason(state, rng);
+    else finalizeSeasonAndStartNext(state, rng);
   }
 
   // AI trade window activity: auto-respond to offers addressed to AI teams each day,
@@ -786,7 +795,14 @@ export function advanceSingleDay(state: GameState, autoSimUserMatch = false): {
   return { pendingUserMatchFixtureId: null };
 }
 
-export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): void {
+interface SeasonCloseContext {
+  champId: string;
+  orangeCapId?: string;
+  purpleCapId?: string;
+}
+
+/** Part 1: archive the season, awards, board verdict, finances. No player development yet. */
+function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
   const finalFix = state.fixtures.find((f) => f.stage === 'FINAL');
   const champId = finalFix?.result?.winnerId ?? sortStandings(state.standings)[0].teamId;
   const runnerUpId =
@@ -974,18 +990,44 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
     t.finances.prizeMoneyCr = 0;
   }
 
-  // Finalize any partial-month XP, then run off-season aging, retirements, youth intake
-  processMonthlyDevelopment(state, rng);
-  const userSquadBefore = new Set(state.teams[state.userTeamId]?.squadIds ?? []);
-  const retired = processOffSeasonProgression(state, rng);
-  generateYouthIntake(state, rng, Math.max(20, retired.length));
-  offSeasonGrooming(state);
+  return { champId, orangeCapId: orangeCap?.id, purpleCapId: purpleCap?.id };
+}
 
-  // AI squads assign their own training optimally each off-season.
+/**
+ * Part 2: finalize in-season XP, age everyone, retire the old, run each squad's off-season camp,
+ * bring in the youth intake. Returns the names of the retired players.
+ */
+function runOffSeasonProgression(state: GameState, rng: SeededRNG): string[] {
+  processMonthlyDevelopment(state, rng);
+  const retired = processOffSeasonProgression(state, rng);
+
+  // AI squads assign their own training; the user's plans are whatever the manager chose.
   for (const t of Object.values(state.teams)) {
     if (t.isUserControlled) continue;
     assignAiTrainingPlans(t, state.players);
   }
+  runOffSeasonCamp(state, rng);
+
+  generateYouthIntake(state, rng, Math.max(20, retired.length));
+  offSeasonGrooming(state);
+  return retired;
+}
+
+/** Part 3: contracts tick, new season clock/fixtures, retention window, announcements. */
+function startNextSeason(
+  state: GameState,
+  rng: SeededRNG,
+  ctx: SeasonCloseContext,
+  retired: string[],
+  userSquadBefore: Set<string>,
+): void {
+  // Offers and requests from the off-season market lapse with the old season.
+  for (const tr of state.tradeProposals) if (tr.status === 'PENDING') tr.status = 'EXPIRED';
+  for (const r of state.moveRequests ?? []) if (r.status === 'PENDING') { r.status = 'EXPIRED'; r.resolution = 'The season moved on.'; }
+
+  const champId = ctx.champId;
+  const orangeCap = ctx.orangeCapId ? state.players[ctx.orangeCapId] : undefined;
+  const purpleCap = ctx.purpleCapId ? state.players[ctx.purpleCapId] : undefined;
 
   for (const p of Object.values(state.players)) {
     if (p.contract.teamId && p.contract.yearsRemaining > 0) {
@@ -1042,6 +1084,110 @@ export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): vo
     body: `Champions: ${state.teams[champId].name}. Orange Cap: ${orangeCap?.name} (${orangeCap?.seasonStats.runs ?? 0} runs). Purple Cap: ${purpleCap?.name} (${purpleCap?.seasonStats.wickets ?? 0} wkts). ${retired.length} players retired. Welcome to Season ${state.clock.seasonNumber}!`,
     isRead: false,
   });
+}
+
+/** Headless / auto-sim: runs the whole rollover in one go using the user's current training plans. */
+export function finalizeSeasonAndStartNext(state: GameState, rng: SeededRNG): void {
+  const ctx = closeSeason(state, rng);
+  const userSquadBefore = new Set(state.teams[state.userTeamId]?.squadIds ?? []);
+  const retired = runOffSeasonProgression(state, rng);
+  startNextSeason(state, rng, ctx, retired, userSquadBefore);
+}
+
+/* ------------------------- interactive off-season (REVIEW -> FOCUS -> REPORT) ------------------------- */
+
+/** Closes the season but pauses the calendar so the manager can review, plan the camp and read the results. */
+export function beginOffSeason(state: GameState, rng: SeededRNG): void {
+  const ctx = closeSeason(state, rng);
+  state.offSeason = {
+    stage: 'REVIEW',
+    seasonNumber: state.clock.seasonNumber,
+    championTeamId: ctx.champId,
+    orangeCapPlayerId: ctx.orangeCapId,
+    purpleCapPlayerId: ctx.purpleCapId,
+    userSquadBefore: [...(state.teams[state.userTeamId]?.squadIds ?? [])],
+  };
+  state.clock.phase = 'OFF_SEASON';
+  // The trade window stays open for the whole off-season (and through retention until the auction starts).
+  state.tradeWindowOpen = true;
+  state.inbox.unshift({
+    id: `msg_offseason_${state.clock.seasonNumber}`,
+    day: state.clock.day,
+    seasonNumber: state.clock.seasonNumber,
+    category: 'BOARD',
+    title: 'Off-season has begun',
+    body: 'Review your players\' seasons, set each player\'s camp focus, then read the camp results before retention. The trade window is open: swap, buy and sell players now. Open "Off-Season" in the menu.',
+    isRead: false,
+    actionRequired: true,
+  });
+}
+
+/** The calendar is frozen in the off-season, so the market gets a round of activity at each step. */
+function offSeasonMarketRound(state: GameState, rng: SeededRNG): void {
+  expireStaleTradeOffers(state);
+  autoRespondAiOffers(state, rng);
+  generateAiTradeOffers(state, rng, true);
+  processPlayerMoves(state, rng, true);
+}
+
+/** Moves the off-season one step forward. Returns true once the next season has started. */
+export function advanceOffSeason(state: GameState, rng: SeededRNG): boolean {
+  const off = state.offSeason;
+  if (!off) return false;
+
+  if (off.stage === 'REVIEW') {
+    off.stage = 'FOCUS';
+    offSeasonMarketRound(state, rng);
+    return false;
+  }
+
+  if (off.stage === 'FOCUS') {
+    const team = state.teams[state.userTeamId];
+    const before = new Map<string, { ovr: number; age: number; attrs: Record<string, number>; tags: string[] }>();
+    for (const pid of team.squadIds) {
+      const p = state.players[pid];
+      if (!p) continue;
+      const attrs: Record<string, number> = {};
+      for (const k of ALL_RATING_KEYS) attrs[k] = getPlayerAttr(p, k);
+      before.set(pid, { ovr: getPlayerOverall(p), age: p.age, attrs, tags: (p.tags ?? []).map((t) => t.id) });
+    }
+    const plans = { ...team.trainingPlans };
+    const retired = runOffSeasonProgression(state, rng);
+    off.retiredNames = retired;
+    off.report = [...before.entries()].map(([pid, b]) => {
+      const p = state.players[pid];
+      const plan = plans[pid] ?? { playerId: pid, focus: 'NONE' as const, intensity: 'NORMAL' as const };
+      const isRetired = !!p.isRetired;
+      const changes = ALL_RATING_KEYS
+        .map((k) => ({ key: k, delta: getPlayerAttr(p, k) - b.attrs[k] }))
+        .filter((c) => c.delta !== 0)
+        .sort((a, c) => Math.abs(c.delta) - Math.abs(a.delta))
+        .slice(0, 4);
+      const ovrAfter = getPlayerOverall(p);
+      const newTags = (p.tags ?? []).map((t) => t.id).filter((id) => !b.tags.includes(id));
+      const note = isRetired
+        ? `Retired at ${p.age}.`
+        : p.injury
+          ? `Picked up an injury in camp (${p.injury.type}, ${p.injury.daysRemaining} days).`
+          : plan.focus === 'REST'
+            ? 'Rested and fresh for the new season.'
+            : ovrAfter > b.ovr ? 'Camp paid off.' : ovrAfter < b.ovr ? 'Age caught up with him.' : 'No real change.';
+      return {
+        playerId: pid, name: p.name, ageBefore: b.age, ovrBefore: b.ovr, ovrAfter: isRetired ? b.ovr : ovrAfter,
+        focus: plan.focus, intensity: plan.intensity, changes, retired: isRetired, newTags,
+        campInjury: !isRetired && p.injury ? p.injury.type : undefined, note,
+      };
+    });
+    off.stage = 'REPORT';
+    offSeasonMarketRound(state, rng);
+    return false;
+  }
+
+  // REPORT -> next season
+  const ctx: SeasonCloseContext = { champId: off.championTeamId, orangeCapId: off.orangeCapPlayerId, purpleCapId: off.purpleCapPlayerId };
+  startNextSeason(state, rng, ctx, off.retiredNames ?? [], new Set(off.userSquadBefore));
+  state.offSeason = undefined;
+  return true;
 }
 
 /**

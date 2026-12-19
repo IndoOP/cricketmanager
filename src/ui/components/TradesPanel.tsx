@@ -192,6 +192,12 @@ export const TradesPanel: React.FC = () => {
             ))}
           </div>
           <p className="text-[11px] text-slate-500">{MODE_INFO[mode].hint}</p>
+          {(game.offSeason || (game.auction.isActive && game.auction.phase === 'RETENTION')) && (
+            <p className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200">
+              Pre-auction trading: purse, overseas and squad-size limits are not checked now. Release players afterwards —
+              they are enforced when you confirm retentions.
+            </p>
+          )}
 
           <div>
             <label className="mb-1 block text-xs text-slate-400">Partner Franchise</label>

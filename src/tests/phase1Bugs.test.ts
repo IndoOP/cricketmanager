@@ -168,8 +168,10 @@ describe('Phase 1.4: Purse adjustments survive recomputes', () => {
       .find((p) => p && p.contract.teamId === null && !p.isOverseas && mi.finances.purseRemainingCr >= p.basePriceCr)!;
     expect(freePlayer).toBeDefined();
     const expectedAfterSign = Number((mi.finances.purseRemainingCr - freePlayer.basePriceCr).toFixed(2));
+    // Injury cover needs a squad player who is out for 14+ days.
+    state.players[mi.squadIds[0]].injury = { type: 'Test fracture', severity: 'SEVERE', daysRemaining: 20, totalDays: 20 };
     const signRes = signInjuryReplacement(state, 'team_mi', freePlayer.id);
-    expect(signRes.ok).toBe(true);
+    expect(signRes.ok, JSON.stringify(signRes)).toBe(true);
     expect(mi.finances.purseRemainingCr).toBeCloseTo(expectedAfterSign, 2);
 
     recomputePurse(mi);

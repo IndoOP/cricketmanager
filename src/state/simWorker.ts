@@ -60,7 +60,8 @@ self.onmessage = (e: MessageEvent<SimWorkerRequest>) => {
           label: `Simulating Day ${draft.clock.day}...`,
         });
       }
-      const res = advanceSingleDay(draft, false);
+      const res = advanceSingleDay(draft, false, true);
+      if (draft.offSeason) break;
       if (res.pendingUserMatchFixtureId) {
         pending = res.pendingUserMatchFixtureId;
         break;

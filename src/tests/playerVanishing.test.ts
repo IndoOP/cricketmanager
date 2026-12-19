@@ -32,9 +32,9 @@ describe('players no longer vanish at season rollover', () => {
     // The only players allowed to leave a squad at rollover are those who retired.
     expect(gone.filter((p) => !p.isRetired).map((p) => p.name)).toEqual([]);
     gone.forEach((p) => retiringAges.push(p.age - 1));
-    // Retirees are realistic: nobody retires before 35 and the number is modest.
-    expect(Math.min(...retiringAges, 99)).toBeGreaterThanOrEqual(34);
-    expect(gone.length).toBeLessThan(squadBefore.size * 0.1);
+    // Retirees are realistic: nobody retires in their prime and the number is modest.
+    expect(Math.min(...retiringAges, 99)).toBeGreaterThanOrEqual(32);
+    expect(gone.length).toBeLessThan(squadBefore.size * 0.15);
     expect(findLost(s)).toEqual([]);
 
     // Expired contracts are still on the retention list.

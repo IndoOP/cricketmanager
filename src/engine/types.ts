@@ -983,6 +983,35 @@ export interface PlayerMoveRequest {
   resolution?: string;
 }
 
+/** Result of the off-season camp for one player (user squad). */
+export interface OffSeasonPlayerReport {
+  playerId: string;
+  name: string;
+  ageBefore: number;
+  ovrBefore: number;
+  ovrAfter: number;
+  focus: TrainingFocus;
+  intensity: TrainingIntensity;
+  /** Biggest rating movements, camp growth and age decline combined. */
+  changes: { key: string; delta: number }[];
+  retired: boolean;
+  newTags: string[];
+  campInjury?: string;
+  note: string;
+}
+
+/** The stepped off-season that follows the final: REVIEW -> FOCUS -> REPORT -> next season. */
+export interface OffSeasonState {
+  stage: 'REVIEW' | 'FOCUS' | 'REPORT';
+  seasonNumber: number;
+  championTeamId: string;
+  orangeCapPlayerId?: string;
+  purpleCapPlayerId?: string;
+  userSquadBefore: string[];
+  retiredNames?: string[];
+  report?: OffSeasonPlayerReport[];
+}
+
 export interface PressOption {
   id: string;
   label: string;
@@ -1094,6 +1123,8 @@ export interface GameState {
   aiTradeOffersLastDay?: number;
   /** Player-requested moves, club approaches and their outcomes. */
   moveRequests?: PlayerMoveRequest[];
+  /** Present while the manager works through the off-season; the calendar is paused. */
+  offSeason?: OffSeasonState;
   /** seasonNumber*1000 + day of the last player-move round. */
   moveRoundLastDay?: number;
   /** In-progress live match persisted across reloads. */

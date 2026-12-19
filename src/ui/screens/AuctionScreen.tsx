@@ -6,6 +6,7 @@ import { getKnownRatings } from '../../engine/scoutingEngine';
 import { getBidIncrement, RETENTION_SLABS_CR, UNCAPPED_RETENTION_CR } from '../../engine/auctionEngine';
 import { PlayerRow } from '../components/PlayerRow';
 import { TagChips } from '../components/TagChips';
+import { getRetentionProblems } from '../../engine/auctionEngine';
 
 export const AuctionScreen: React.FC = () => {
   const {
@@ -128,6 +129,7 @@ export const AuctionScreen: React.FC = () => {
       auction.type === 'MEGA'
         ? userTeam.finances.salaryCapCr - retainedPurseCr
         : userTeam.finances.purseRemainingCr + releasedPurseCr;
+    const retentionProblems = getRetentionProblems(game, game.userTeamId);
 
     return (
       <div className="space-y-4 pb-[190px] animate-slide-up lg:pb-0">
@@ -169,9 +171,16 @@ export const AuctionScreen: React.FC = () => {
               </span>
             </div>
           </div>
+          {retentionProblems.length > 0 && (
+            <div className="mb-2 max-w-md rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+              <div className="mb-0.5 font-bold">Release players to continue:</div>
+              {retentionProblems.map((p) => <div key={p.code}>• {p.message}</div>)}
+            </div>
+          )}
           <button
             onClick={confirmRetentions}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400"
+            disabled={retentionProblems.length > 0}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400 disabled:opacity-40"
           >
             <Check className="h-4 w-4" /> Confirm Retentions & Enter Auction ({retainedIds.length}/{maxRetain})
           </button>
@@ -232,7 +241,8 @@ export const AuctionScreen: React.FC = () => {
             <div className="rounded-lg bg-slate-950 px-1 py-1 text-slate-400">Freed <b className="block text-amber-300">₹{releasedPurseCr.toFixed(1)}Cr</b></div>
             <div className="rounded-lg bg-slate-950 px-1 py-1 text-slate-400">Projected <b className="block text-emerald-300">₹{projectedPurseCr.toFixed(1)}Cr</b></div>
           </div>
-          <button onClick={confirmRetentions} className="tap active:scale-[0.98] w-full rounded-xl bg-emerald-500 text-sm font-black text-slate-950 focus-visible:ring-2 focus-visible:ring-emerald-200"><Check className="mr-1 inline h-4 w-4" />Confirm retentions ({retainedIds.length}/{maxRetain})</button>
+          {retentionProblems.length > 0 && <div className="mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">{retentionProblems.map((p) => p.message).join(' ')}</div>}
+          <button onClick={confirmRetentions} disabled={retentionProblems.length > 0} className="tap active:scale-[0.98] w-full rounded-xl bg-emerald-500 text-sm font-black text-slate-950 focus-visible:ring-2 focus-visible:ring-emerald-200 disabled:opacity-40"><Check className="mr-1 inline h-4 w-4" />Confirm retentions ({retainedIds.length}/{maxRetain})</button>
         </div>
       </div>
     );
