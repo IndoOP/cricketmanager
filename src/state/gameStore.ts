@@ -47,6 +47,7 @@ import {
   respondToTradeOffer as engineRespondToTradeOffer,
 } from '../engine/tradeEngine';
 import { resolveMoveRequest as engineResolveMove, approachPlayer as engineApproachPlayer } from '../engine/playerMoveEngine';
+import { needsSimulatedCareer, simulateCareerForPlayer } from '../engine/simulatedCareer';
 import { advanceOffSeason as engineAdvanceOffSeason } from '../engine/seasonEngine';
 import { autoAssignBenchTraining, resolvePlayerConversation } from '../engine/trainingEngine';
 import { persistSaveSlot } from './saveDb';
@@ -1005,6 +1006,12 @@ export const useGameStore = create<GameStore>()(
         updated.baseRatings = baseRatings;
         updated.mods = mods;
         recomputeRatings(updated);
+        if (needsSimulatedCareer(updated)) {
+          // A player with no history (e.g. created before stats were simulated): build one from his ratings.
+          const rng = new SeededRNG(draft.rngState);
+          simulateCareerForPlayer(updated, rng);
+          draft.rngState = rng.getState();
+        }
         draft.players[player.id] = updated;
       }
     });
@@ -1017,6 +1024,11 @@ export const useGameStore = create<GameStore>()(
         return;
       }
       const nextPlayer = structuredClone(player);
+      if (needsSimulatedCareer(nextPlayer)) {
+        const rng = new SeededRNG(draft.rngState);
+        simulateCareerForPlayer(nextPlayer, rng);
+        draft.rngState = rng.getState();
+      }
       ensureRatingLayers(nextPlayer);
       draft.players[nextPlayer.id] = nextPlayer;
 

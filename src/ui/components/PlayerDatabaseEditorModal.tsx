@@ -39,6 +39,7 @@ import {
 import { generatePlayer } from '../../data/playerGenerator';
 import { createEmptySeasonStats, formatRole, getBattingRating, getBowlingRating, getPlayerOverall, isBowlerRole } from '../../engine/playerUtils';
 import { ensureRatingLayers } from '../../engine/ratingLayers';
+import { simulateCareerForPlayer } from '../../engine/simulatedCareer';
 import { ALL_TAG_IDS, TAG_REGISTRY } from '../../engine/tags';
 
 interface PlayerDatabaseEditorModalProps {
@@ -81,6 +82,12 @@ const PAGE_SIZE = 50;
 
 function clampRating(v: number): number {
   return Math.max(1, Math.min(99, Math.round(v)));
+}
+
+function hashSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
 }
 
 /** Cheap signature of everything the editor can change (used to detect unsaved edits). */
@@ -578,6 +585,8 @@ export const PlayerDatabaseEditorModal: React.FC<PlayerDatabaseEditorModalProps>
       seasonHistory: [],
       isRetired: false,
     };
+    // Give the new player a career that matches his ratings, so they don't collapse after a match or two.
+    simulateCareerForPlayer(newPlayer, new SeededRNG(hashSeed(`${id}:${Date.now()}`)));
     ensureRatingLayers(newPlayer);
     addCustomPlayerToGame(newPlayer, { addToUserSquad: newPlayerForm.addToUserSquad });
 

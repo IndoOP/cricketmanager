@@ -59,7 +59,8 @@ export function deriveCareerStatsFromAttributes(p: Player, rng: SeededRNG): Play
     : 112 + Math.max(0, (p.batting.power * 0.55 + p.batting.timing * 0.45 - 45) * 1.15);
 
   const runs = Math.max(innings * 2, Math.round(dismissals * targetAvg));
-  const balls = Math.max(runs, Math.round((runs / Math.max(80, targetSR)) * 100));
+  // balls = runs / SR * 100. (This was clamped to >= runs, which silently capped every strike rate at 100.)
+  const balls = Math.max(Math.ceil(runs / 3), Math.round((runs / Math.max(80, targetSR)) * 100));
   const sixes = Math.round(runs * (0.025 + Math.max(0, (p.batting.power - 50) * 0.0005)));
   const fours = Math.round(runs * (0.082 + Math.max(0, (p.batting.timing - 50) * 0.0003)));
   const hundreds = targetAvg >= 30 && !isPureBowler ? Math.floor((innings * Math.max(0, batOvr - 72)) / 650) : 0;

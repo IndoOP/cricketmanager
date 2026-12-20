@@ -478,9 +478,10 @@ export const AuctionScreen: React.FC = () => {
           <summary className="tap flex cursor-pointer items-center font-bold text-slate-200">Team purses</summary>
           <div className="mt-2 grid gap-1.5">{Object.values(game.teams).map((team) => <div key={team.id} className="flex items-center justify-between rounded-lg bg-slate-950 px-3 py-2 text-xs"><span className="flex items-center gap-2 font-bold text-white"><i className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: team.primaryColor }} />{team.shortName}</span><span className="tabular-nums text-slate-300">₹{team.finances.purseRemainingCr.toFixed(1)} Cr</span></div>)}</div>
         </details>
-        <div className="fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-30 grid h-16 grid-cols-[1fr_0.55fr] gap-2 border-t border-slate-700 bg-[#0D1424]/95 px-3 py-2 backdrop-blur lg:hidden">
+        <div className="fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-30 grid h-16 grid-cols-[1.25fr_0.6fr_0.7fr] gap-2 border-t border-slate-700 bg-[#0D1424]/95 px-3 py-2 backdrop-blur lg:hidden">
           <button onClick={placeUserBid} disabled={auction.highestBidderTeamId === userTeam.id} className="tap active:scale-[0.98] flex items-center justify-center gap-2 rounded-xl bg-rose-600 text-base font-black tabular-nums text-white disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-rose-200"><Hand className="h-5 w-5" />Bid ₹{nextBid.toFixed(2)}</button>
           <button onClick={passUserLot} className="tap active:scale-[0.98] rounded-xl border border-slate-700 bg-slate-800 text-sm font-bold text-slate-200 focus-visible:ring-2 focus-visible:ring-slate-300">Pass</button>
+          <button onClick={resolveAuctionLot} aria-label="Skip this player and let the AI teams decide" className="tap active:scale-[0.98] flex items-center justify-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/15 text-sm font-bold text-amber-300 focus-visible:ring-2 focus-visible:ring-amber-200"><SkipForward className="h-4 w-4 shrink-0" />Skip</button>
         </div>
       </div>}
 
