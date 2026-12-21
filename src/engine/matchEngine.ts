@@ -212,13 +212,11 @@ function resolveTeamXIForToss(
   const errors = validateXI(team, players, xiIds);
   if (errors.length > 0) {
     if (!team.isUserControlled) {
+      // An AI club must never stop a match: take the best legal XI we can build. If rules still cannot be
+      // met (e.g. no fit keeper at all) the engine's emergency keeper handles it.
       const auto = autoPickPlayingXI(team, players);
       xiIds = auto.playingXIIds;
       impactIds = auto.impactPlayerIds;
-      const repairedErrors = validateXI(team, players, xiIds);
-      if (repairedErrors.length > 0) {
-        throw new Error(`Invalid Playing XI for ${team.name}: ${repairedErrors.join(' ')}`);
-      }
     } else {
       throw new Error(`Invalid Playing XI for ${team.name}: ${errors.join(' ')}`);
     }
@@ -252,7 +250,11 @@ function captainLeadership(team: Team, players: Record<string, Player>): number 
 
 function keeperOf(team: Team, xi: Player[]): Player {
   const byId = team.wicketkeeperId ? xi.find((p) => p.id === team.wicketkeeperId) : undefined;
-  return byId ?? xi.find((p) => p.role === 'WICKETKEEPER') ?? xi[0];
+  if (byId) return byId;
+  const recognised = xi.find((p) => p.role === 'WICKETKEEPER');
+  if (recognised) return recognised;
+  // Emergency keeper: the XI player with the best gloves.
+  return [...xi].sort((a, b) => b.fielding.wicketkeeping - a.fielding.wicketkeeping)[0] ?? xi[0];
 }
 
 // ---------------------------------------------------------------------------

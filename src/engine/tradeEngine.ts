@@ -254,8 +254,11 @@ function validateTradeDetails(
   const toBowlers = countBowlers(newToSquad, state.players);
   const fromKeepers = countKeepers(newFromSquad, state.players);
   const fromBowlers = countBowlers(newFromSquad, state.players);
-  if (toKeepers < 1 || toBowlers < 5) return { ok: false, error: `${toTeam.shortName} would lose keeper/bowling depth.` };
-  if (fromKeepers < 1 || fromBowlers < 5) return { ok: false, error: `${fromTeam.shortName} would lose keeper/bowling depth.` };
+  // AI clubs also keep a backup keeper (one injury must not leave them without a legal XI).
+  const minKeepers = (team: Team, currentSquad: string[]) =>
+    team.isUserControlled ? 1 : Math.min(2, countKeepers(currentSquad, state.players));
+  if (toKeepers < Math.max(1, minKeepers(toTeam, toTeam.squadIds)) || toBowlers < 5) return { ok: false, error: `${toTeam.shortName} would lose keeper/bowling depth.` };
+  if (fromKeepers < Math.max(1, minKeepers(fromTeam, fromTeam.squadIds)) || fromBowlers < 5) return { ok: false, error: `${fromTeam.shortName} would lose keeper/bowling depth.` };
   return { ok: true, newFromSquad, newToSquad, newFromPurse, newToPurse } as any;
 }
 
@@ -511,7 +514,7 @@ function pickSparePlayer(
     if (avoidRoles.includes(p.role)) continue;
     // Don't leave the team short of keepers/bowlers.
     const trialSquad = team.squadIds.filter((id) => id !== p.id);
-    if (countKeepers(trialSquad, state.players) < 1) continue;
+    if (countKeepers(trialSquad, state.players) < Math.min(2, countKeepers(team.squadIds, state.players))) continue;
     if (countBowlers(trialSquad, state.players) < 5) continue;
     return p.id;
   }

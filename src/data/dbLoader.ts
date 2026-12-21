@@ -369,8 +369,11 @@ export function autoPickPlayingXI(team: Team, players: Record<string, Player>): 
     return true;
   };
 
-  // 1. Ensure at least 1 Wicketkeeper
-  const wk = available.find((p) => p.role === 'WICKETKEEPER' && canPick(p));
+  // 1. Ensure a wicketkeeper. If every recognised keeper is injured, the best healthy glove-man steps in
+  //    (otherwise a team with one injured keeper could not field a legal XI at all).
+  const wk =
+    available.find((p) => p.role === 'WICKETKEEPER' && canPick(p)) ??
+    [...available].filter(canPick).sort((a, b) => b.fielding.wicketkeeping - a.fielding.wicketkeeping)[0];
   addPlayer(wk);
 
   // 2. Ensure at least 5 bowling options before filling specialist batters
@@ -412,7 +415,10 @@ export function autoPickPlayingXI(team: Team, players: Record<string, Player>): 
 
   const captain = [...picked].sort((a, b) => b.mental.leadership - a.mental.leadership)[0] ?? picked[0];
   const vice = [...picked].filter((p) => p.id !== captain?.id).sort((a, b) => b.mental.leadership - a.mental.leadership)[0] ?? picked[1];
-  const keeper = picked.find((p) => p.role === 'WICKETKEEPER') ?? picked[0];
+  const keeper =
+    picked.find((p) => p.role === 'WICKETKEEPER') ??
+    [...picked].sort((a, b) => b.fielding.wicketkeeping - a.fielding.wicketkeeping)[0] ??
+    picked[0];
 
   return {
     playingXIIds: picked.map((p) => p.id),

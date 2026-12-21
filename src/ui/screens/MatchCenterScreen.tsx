@@ -97,7 +97,14 @@ export const MatchCenterScreen: React.FC = () => {
         prevInn.targetRuns && prevInn.scheduledOvers * 6 - prevInn.legalBalls > 0
           ? ((prevInn.targetRuns - prevInn.totalRuns) / (prevInn.scheduledOvers * 6 - prevInn.legalBalls)) * 6
           : 0;
-      const next = stepLiveBall(structuredClone(live), game.teams, game.players, venue, game.userTeamId);
+      let next: typeof live;
+      try {
+        next = stepLiveBall(structuredClone(live), game.teams, game.players, venue, game.userTeamId);
+      } catch (e) {
+        setIsPlaying(false);
+        useGameStore.setState({ toast: `Match engine error: ${(e as Error).message}` });
+        return;
+      }
       setLive(next);
       if (next.finishedResult && !fixture.played) {
         setIsPlaying(false);
@@ -235,9 +242,22 @@ export const MatchCenterScreen: React.FC = () => {
     setIsPlaying(autoPlay);
   };
 
+
+  /** Runs one ball; an engine error stops autoplay and is shown instead of silently freezing the match. */
+  const safeStep = (cur: typeof live): typeof live => {
+    try {
+      return stepLiveBall(cur!, game.teams, game.players, game.venues[fixture.venueId] ?? venue, game.userTeamId);
+    } catch (e) {
+      setIsPlaying(false);
+      useGameStore.setState({ toast: `Match engine error: ${(e as Error).message}` });
+      return null;
+    }
+  };
+
   const handleStepBall = () => {
     if (!live || live.finishedResult || live.awaitingBowlerSelection || live.awaitingBatterSelection) return;
-    const next = stepLiveBall(structuredClone(live), game.teams, game.players, venue, game.userTeamId);
+    const next = safeStep(structuredClone(live));
+    if (!next) return;
     setLive(next);
     if (next.finishedResult && !fixture.played) {
       commitMatchResult(fixture.id, next.finishedResult);
@@ -251,7 +271,9 @@ export const MatchCenterScreen: React.FC = () => {
     let safety = 0;
     while (!cur.finishedResult && !cur.awaitingBowlerSelection && !cur.awaitingBatterSelection && safety < 12) {
       safety++;
-      cur = stepLiveBall(cur, game.teams, game.players, venue, game.userTeamId);
+      const stepped = safeStep(cur);
+      if (!stepped) break;
+      cur = stepped;
       const curInn = cur.currentInnings === 1 ? cur.innings1 : cur.innings2!;
       if (curInn.over !== startOver || curInn.completed) break;
     }
@@ -277,7 +299,9 @@ export const MatchCenterScreen: React.FC = () => {
       if (cur.awaitingBatterSelection) {
         selectNextLiveBatter(cur);
       }
-      cur = stepLiveBall(cur, game.teams, game.players, venue, game.userTeamId);
+      const stepped = safeStep(cur);
+      if (!stepped) break;
+      cur = stepped;
     }
     setLive(cur);
     if (cur.finishedResult && !fixture.played) {
