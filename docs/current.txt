@@ -1,0 +1,31 @@
+OK S1 age 27.087 25 to 30
+OK S1 OVR 69.535 65 to 77
+OK S2 age 27.400 25 to 30
+OK S2 OVR 69.633 65 to 77
+OK S3 age 27.979 25 to 30
+OK S3 OVR 69.833 65 to 77
+OK S4 age 28.238 25 to 30
+OK S4 OVR 69.639 65 to 77
+OK S5 age 28.664 25 to 30
+OK S5 OVR 69.929 65 to 77
+OK S6 age 29.229 25 to 30
+OK S6 OVR 69.742 65 to 77
+OK S7 age 29.162 25 to 30
+OK S7 OVR 69.676 65 to 77
+OK S8 age 29.313 25 to 30
+OK S8 OVR 68.804 65 to 77
+OK S9 age 29.529 25 to 30
+OK S9 OVR 68.725 65 to 77
+OK S10 age 29.270 25 to 30
+OK S10 OVR 68.485 65 to 77
+OK first 189.816 188 to 198
+OK RR 9.988 9.45 to 10
+OK boundary % 63.306 62 to 66
+OK dots % 32.438 31 to 34
+OK PP 9.825 9.2 to 10.1
+OK middle 9.221 8.6 to 9.4
+FLAG death 11.382 10.5 to 11.2
+OK wickets 5.908 5.8 to 6.5
+OK toss % 54.600 44 to 61
+OK chase % 56.800 50 to 65
+500 matches sampled · 90 of 90 balanced AI squads · 672 international and 683 workload absences across ten seasons

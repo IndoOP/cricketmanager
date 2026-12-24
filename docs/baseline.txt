@@ -1,0 +1,30 @@
+OK S1 age 27.37 25 to 30
+OK S1 OVR 69.61 65 to 77
+OK S2 age 27.70 25 to 30
+OK S2 OVR 69.40 65 to 77
+OK S3 age 28.10 25 to 30
+OK S3 OVR 69.42 65 to 77
+OK S4 age 28.22 25 to 30
+OK S4 OVR 69.27 65 to 77
+OK S5 age 28.88 25 to 30
+OK S5 OVR 69.22 65 to 77
+OK S6 age 29.09 25 to 30
+OK S6 OVR 69.11 65 to 77
+OK S7 age 29.36 25 to 30
+OK S7 OVR 68.96 65 to 77
+OK S8 age 29.57 25 to 30
+OK S8 OVR 68.69 65 to 77
+OK S9 age 29.69 25 to 30
+OK S9 OVR 68.54 65 to 77
+OK S10 age 29.31 25 to 30
+OK S10 OVR 68.00 65 to 77
+OK first 189.24 188 to 198
+FLAG RR 10.47 9.45 to 10
+FLAG boundary % 66.73 62 to 66
+OK dots % 33.44 31 to 34
+FLAG PP 10.75 9.2 to 10.1
+FLAG middle 9.56 8.6 to 9.4
+FLAG death 11.53 10.5 to 11.2
+FLAG wickets 6.64 5.8 to 6.5
+OK toss % 50.20 44 to 61
+OK chase % 52.00 50 to 65
