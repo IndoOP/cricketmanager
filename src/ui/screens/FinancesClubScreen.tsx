@@ -1,3 +1,6 @@
+import {commercialForecast} from '../../engine/career'
+import {MarketHistory} from '../components/AuctionDesk'
+import {Office} from '../components/ManagerPanels'
 import React from 'react';
 import { Wallet, Building2, Award, Download } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
@@ -10,8 +13,9 @@ export const FinancesClubScreen: React.FC<{ initialSubTab?: 'FINANCES' | 'CLUB' 
   const team = game.teams[game.userTeamId];
   const fin = team.finances;
 
-  const totalRev = fin.centralRightsCr + fin.sponsorRevenueCr + fin.merchandiseCr + fin.ticketRevenueCr + fin.prizeMoneyCr;
-  const totalExp = fin.playerWagesCr + fin.staffWagesCr + fin.facilityUpkeepCr;
+  const {sponsor,shop,expenses}=commercialForecast(game,team)
+  const totalRev = sponsor+shop+ fin.centralRightsCr + fin.sponsorRevenueCr + fin.merchandiseCr + fin.ticketRevenueCr + fin.prizeMoneyCr;
+  const totalExp = expenses+ fin.playerWagesCr + fin.staffWagesCr + fin.facilityUpkeepCr;
 
   const handleDownloadPack = () => {
     const json = exportDatabasePack(game.teams, game.venues, game.players);
@@ -26,6 +30,8 @@ export const FinancesClubScreen: React.FC<{ initialSubTab?: 'FINANCES' | 'CLUB' 
 
   return (
     <div className="space-y-6">
+      <Office s={game}/>
+      <MarketHistory s={game}/>
       {initialSubTab === 'FINANCES' ? (
         <>
           <div className="grid gap-4 lg:grid-cols-2">
@@ -38,10 +44,10 @@ export const FinancesClubScreen: React.FC<{ initialSubTab?: 'FINANCES' | 'CLUB' 
                 <div className="flex justify-between"><span>Auction Salary Cap Remaining</span><span className="font-bold text-white">₹{fin.purseRemainingCr.toFixed(2)} / {fin.salaryCapCr} Cr</span></div>
                 <div className="border-t border-slate-800 my-2" />
                 <div className="flex justify-between text-slate-300"><span>Central Rights</span><span>+₹{fin.centralRightsCr.toFixed(2)} Cr</span></div>
-                <div className="flex justify-between text-slate-300"><span>Sponsors & Merch</span><span>+₹{(fin.sponsorRevenueCr + fin.merchandiseCr).toFixed(2)} Cr</span></div>
+                <div className="flex justify-between text-slate-300"><span>Sponsors & Merch</span><span>+₹{(fin.sponsorRevenueCr + fin.merchandiseCr+sponsor+shop).toFixed(2)} Cr</span></div>
                 <div className="flex justify-between text-slate-300"><span>Ticket Sales (Season)</span><span>+₹{fin.ticketRevenueCr.toFixed(2)} Cr</span></div>
                 <div className="flex justify-between text-rose-300"><span>Player & Staff Wages</span><span>-₹{(fin.playerWagesCr + fin.staffWagesCr).toFixed(2)} Cr</span></div>
-                <div className="flex justify-between text-rose-300"><span>Facility Upkeep</span><span>-₹{fin.facilityUpkeepCr.toFixed(2)} Cr</span></div>
+                <div className="flex justify-between text-rose-300"><span>Facilities & operations</span><span>-₹{(fin.facilityUpkeepCr+expenses).toFixed(2)} Cr</span></div>
                 <div className="border-t border-slate-800 my-2" />
                 <div className="flex justify-between font-bold text-sm">
                   <span>Projected Net</span>

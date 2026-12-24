@@ -109,6 +109,7 @@ export function validateXI(
     errors.push(`Maximum 4 overseas players allowed in XI (currently ${overseasCount}).`);
   }
 
+  for(const p of xiPlayers)if(p.absence)errors.push(p.name+' · '+p.absence)
   const injured = xiPlayers.filter((p) => p.injury !== null);
   if (injured.length > 0) {
     errors.push(`Injured player(s) in XI: ${injured.map((p) => p.name).join(', ')}.`);
@@ -127,6 +128,7 @@ export function validateXI(
   }
 
   const impactIds = Array.from(new Set(impactIdsOverride ?? team.impactPlayerIds ?? []));
+  for(const id of impactIds)if(players[id]?.absence)errors.push(players[id].name+" · "+players[id].absence)
   const injuredSubs = impactIds.map((id) => players[id]).filter((p) => p && p.injury !== null);
   if (injuredSubs.length > 0) {
     errors.push(`Injured player(s) in Impact Subs: ${injuredSubs.map((p) => p.name).join(', ')}.`);

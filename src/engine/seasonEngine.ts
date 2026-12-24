@@ -1,3 +1,6 @@
+import {academy,evolve,gateIncome,settle,weekly} from './career'
+import {logMatch} from './individuality'
+import {calendar,domestic,aftermath,derby} from './club'
 import {
   DifficultyLevel,
   Fixture,
@@ -405,6 +408,8 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
 
   // Post-match grooming growth for uncapped / prospect players.
   applyGroomingGrowth(state, result, matchedPlayerIds);
+  logMatch(state,result)
+  aftermath(state,result,matchedPlayerIds)
 
   if (state.players[result.manOfTheMatchId]) {
     state.players[result.manOfTheMatchId].careerStats.momAwards++;
@@ -453,7 +458,7 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
     for (const pid of homeTeam.squadIds) {
       if (state.players[pid]) evaluatePlayerTags(state.players[pid], state.clock.seasonNumber);
     }
-    const gate = Number((1.8 + homeTeam.facilities.stadium * 0.65 * (homeTeam.board.fanMood / 75)).toFixed(2));
+    const gate=gateIncome(homeTeam,derby(homeTeam.id,awayTeam.id));
     homeTeam.finances.ticketRevenueCr = Number((homeTeam.finances.ticketRevenueCr + gate).toFixed(2));
     homeTeam.finances.clubBalanceCr = Number((homeTeam.finances.clubBalanceCr + gate).toFixed(2));
   }
@@ -477,7 +482,7 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
     const lossMult = matchOutcome < expected ? DIFFICULTY_MODIFIERS[state.difficulty ?? 'NORMAL'].boardLossMult : 1;
     const delta = Number((8 * (matchOutcome - expected) * lossMult).toFixed(1));
 
-    userTeam.board.confidence = Math.max(5, Math.min(99, Number((userTeam.board.confidence + delta).toFixed(1))));
+    userTeam.board.confidence = Math.max(5, Math.min(99, Number((userTeam.board.confidence + delta + (userTeam.board.fanMood-50)/80).toFixed(1))));
     userTeam.board.fanMood = Math.max(15, Math.min(99, userTeam.board.fanMood + (userWon ? 4 : -3)));
     gameEvents.emit('BOARD_CONFIDENCE_CHANGED', {
       teamId: userTeam.id,
@@ -703,7 +708,7 @@ export function advanceSingleDay(
     for (const t of [home, away]) {
       // A fully automatic sim (autoSimUserMatch) also repairs an invalid user XI (e.g. a fresh injury) rather than crashing.
       const needsAutoPick =
-        t.id !== state.userTeamId || (autoSimUserMatch && validateXI(t, state.players, t.playingXIIds).length > 0);
+        t.id !== state.userTeamId || (autoSimUserMatch && [t.playingXIIds,t.batFirstXIIds,t.bowlFirstXIIds].some(ids=>validateXI(t,state.players,ids??t.playingXIIds).length>0));
       if (needsAutoPick) {
         const sel = autoPickPlayingXI(t, state.players);
         t.playingXIIds = sel.playingXIIds;
@@ -748,7 +753,7 @@ export function advanceSingleDay(
       seasonNumber: state.clock.seasonNumber,
       category: 'MEDIA',
       title: q.title,
-      body: q.body,
+      body: q.body + (state.inbox.find(x=>x.conversationPlayerId&&x.seasonNumber===state.clock.seasonNumber) ? ' Reporters also want to know how you are handling recent player concerns.' : ''),
       isRead: false,
       actionRequired: true,
       pressOptions: q.options,
@@ -757,6 +762,8 @@ export function advanceSingleDay(
 
   // Advance day
   state.clock.day += 1;
+  calendar(state)
+  if(state.clock.day%7===0 && state.clock.day<=77){domestic(state);weekly(state)}
   const oldPhase = state.clock.phase;
   const newPhase = getPhaseForDay(state.clock.day);
   state.clock.phase = newPhase;
@@ -821,6 +828,7 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
   const userPos = sorted.findIndex((r) => r.teamId === state.userTeamId) + 1;
   const awards = computeSeasonAwards(allPlayers);
 
+  (state.archive??=[]).push({season:state.clock.seasonNumber,table:state.standings.map(row=>({...row})),champion:champId})
   // Increment careerStats.titles for championship squad & careerStats.seasons + seasonHistory
   const champTeam = state.teams[champId];
   if (champTeam) {
@@ -830,8 +838,8 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
   }
   for (const p of Object.values(state.players)) {
     evaluatePlayerTags(p, state.clock.seasonNumber);
-    if (p.seasonStats.matches > 0) {
-      p.careerStats.seasons += 1;
+    if (!p.isRetired || p.seasonStats.matches) {
+      if(p.seasonStats.matches) p.careerStats.seasons += 1;
       if (!p.seasonHistory) p.seasonHistory = [];
       p.seasonHistory.push({
         seasonNumber: state.clock.seasonNumber,
@@ -850,7 +858,7 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
             ? Number(((p.seasonStats.runs / p.seasonStats.balls) * 100).toFixed(1))
             : 0,
         mvpPoints: p.seasonStats.mvpPoints,
-        stats: structuredClone(p.seasonStats),
+        stats:p.seasonStats.matches?structuredClone(p.seasonStats):undefined,
       });
     }
   }
@@ -953,6 +961,10 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
     }
   }
 
+  for(const t of Object.values(state.teams))for(const id of t.squadIds){
+    const player=state.players[id]
+    if(player&&!player.isRetired)evolve(state,player,t)
+  }
   // Annual financial settlement (full net, growing upkeep/staff wages, brand/position revenues, 150 Cr dividend cap)
   const maxBrand = Math.max(1, ...Object.values(state.teams).map((tm) => tm.board.brandValueCr));
   const posByTeam = new Map<string, number>();
@@ -971,7 +983,8 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
       t.finances.centralRightsCr +
       t.finances.sponsorRevenueCr +
       t.finances.merchandiseCr +
-      t.finances.ticketRevenueCr +
+      // Gate receipts have already been posted on match day.
+      (settle(state,t)??0) +
       t.finances.prizeMoneyCr -
       t.finances.playerWagesCr -
       t.finances.staffWagesCr -
@@ -983,7 +996,7 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
 
     // Next season's central rights & sponsor revenue scale with league finish & brand value
     t.finances.sponsorRevenueCr = Number(
-      (ECONOMY_CONFIG.baseSponsorCr * (0.7 + 0.6 * (t.board.brandValueCr / maxBrand))).toFixed(2)
+      (ECONOMY_CONFIG.baseSponsorCr * (.9+t.board.fanMood/500) * (0.7 + 0.6 * (t.board.brandValueCr / maxBrand))).toFixed(2)
     );
     t.finances.centralRightsCr = Number((ECONOMY_CONFIG.baseCentralRightsCr * posMult).toFixed(2));
     t.finances.ticketRevenueCr = 0;
@@ -1008,7 +1021,7 @@ function runOffSeasonProgression(state: GameState, rng: SeededRNG): string[] {
   }
   runOffSeasonCamp(state, rng);
 
-  generateYouthIntake(state, rng, Math.max(20, retired.length));
+  academy(state,generateYouthIntake(state, rng, Math.max(26, retired.length)));
   offSeasonGrooming(state);
   return retired;
 }
@@ -1036,6 +1049,7 @@ function startNextSeason(
       // (Previously they were stripped here, before retention, and simply vanished.)
       p.contract.yearsRemaining -= 1;
     }
+    p.talk=undefined;p.absence=undefined;p.load=[];p.riskDays=0;
     p.seasonStats = createEmptySeasonStats();
   }
 
@@ -1043,6 +1057,7 @@ function startNextSeason(
   state.clock.seasonNumber += 1;
   state.clock.year += 1;
   state.clock.day = 1;
+  for(const team of Object.values(state.teams))team.run=0;
   state.clock.phase = 'RETENTION_WINDOW';
   state.tradeWindowOpen = true;
 
@@ -1213,7 +1228,7 @@ export function applyGroomingGrowth(state: GameState, _result: MatchResult, matc
 export function offSeasonGrooming(state: GameState): void {
   const day = state.clock.day;
   for (const p of Object.values(state.players)) {
-    if (p.isRetired) continue;
+    if (p.isRetired || (!p.grooming&&!p.contract.teamId)) continue;
     const g = ensureGroomingState(p);
     g.careerArc = p.age <= 24 ? 'RISING' : p.age <= 31 ? 'PEAK' : 'VETERAN';
     g.isOnDomesticLoan = false; // players return from domestic loan before new season

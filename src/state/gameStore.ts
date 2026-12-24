@@ -99,7 +99,7 @@ interface GameStore {
   advanceDay: () => void;
   advanceOffSeason: () => void;
   simToNextEvent: () => void;
-  quickSimFixture: (fixtureId: string) => void;
+  quickSimFixture: (fixtureId: string, decision?:"BAT"|"BOWL", batMode?:boolean) => void;
   commitMatchResult: (fixtureId: string, result: MatchResult) => void;
 
   autoPickUserXI: () => void;
@@ -398,7 +398,7 @@ export const useGameStore = create<GameStore>()(
     persistSaveSlot(draft).catch(() => {});
   },
 
-  quickSimFixture: (fixtureId) => {
+  quickSimFixture: (fixtureId, decision, batMode) => {
     const current = get().game;
     if (!current) return;
     const draft = structuredClone(current);
@@ -408,7 +408,7 @@ export const useGameStore = create<GameStore>()(
       const ut = draft.teams[draft.userTeamId];
       const batErrs = validateXI(ut, draft.players, ut.batFirstXIIds ?? ut.playingXIIds, ut.batFirstImpactIds ?? ut.impactPlayerIds);
       const bowlErrs = validateXI(ut, draft.players, ut.bowlFirstXIIds ?? ut.playingXIIds, ut.bowlFirstImpactIds ?? ut.impactPlayerIds);
-      const allErrs = Array.from(new Set([...batErrs, ...bowlErrs]));
+      const allErrs = Array.from(new Set([...(batMode===false?[]:batErrs), ...(batMode===true?[]:bowlErrs)]));
       if (allErrs.length > 0) {
         set({ toast: `Invalid XI: ${allErrs[0]}` });
         return;
@@ -421,6 +421,7 @@ export const useGameStore = create<GameStore>()(
     prepareTeamForMatch(away, draft.players);
     const venue = draft.venues[fix.venueId] ?? Object.values(draft.venues)[0];
     const res = simulateMatch({
+      tossDecision: decision,
       matchId: fix.id,
       seasonNumber: draft.clock.seasonNumber,
       stage: fix.stage,
@@ -910,12 +911,16 @@ export const useGameStore = create<GameStore>()(
     mutateGame(get, set, (draft) => {
       const msg = draft.inbox.find((m) => m.id === msgId);
       const opt = msg?.pressOptions?.find((o) => o.id === optionId);
-      if (!msg || !opt) return;
+      if (!msg || !opt || msg.selectedPressOptionId) return;
       msg.selectedPressOptionId = optionId;
       msg.actionRequired = false;
       msg.isRead = true;
       const team = draft.teams[draft.userTeamId];
       team.board.confidence = Math.max(10, Math.min(99, team.board.confidence + opt.confidenceDelta));
+      const concern=draft.inbox.find(x=>x.conversationPlayerId&&x.seasonNumber===draft.clock.seasonNumber)
+      const subject=draft.players[concern?.conversationPlayerId??'']
+      if(subject?.contract.teamId===team.id)subject.morale=Math.max(1,Math.min(100,subject.morale+opt.moraleDelta))
+
       team.board.fanMood = Math.max(10, Math.min(99, team.board.fanMood + opt.fanMoodDelta));
       for (const pid of team.squadIds) {
         if (draft.players[pid]) {

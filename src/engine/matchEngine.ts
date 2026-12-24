@@ -9,6 +9,7 @@
 // Per-ball physics lives in ballModel.ts, pitch/weather in conditions.ts, rain rules in dls.ts,
 // AI captaincy in matchAI.ts, ratings/report in matchReport.ts.
 
+import {rhythm} from './individuality'
 import {
   BallEvent,
   BatterInnings,
@@ -230,6 +231,7 @@ export function prepareMatch(input: Pick<MatchInput, 'stage' | 'homeTeam' | 'awa
   const conditions = generateConditions(venue, rng, {
     venueMatchesPlayed: input.venueMatchesPlayed ?? 0,
     allowAbandon: stage === 'LEAGUE',
+    preparation:homeTeam.homeVenueId===venue.id?homeTeam.policy?.pitch:undefined,
   });
   const tossWinnerId = rng.chance(0.5) ? homeTeam.id : awayTeam.id;
   return { conditions, tossWinnerId, rngState: rng.getState() };
@@ -462,6 +464,9 @@ export function initLiveMatch(input: MatchInput): LiveMatchState {
 
   const batFirst = tossDecision === 'BAT' ? tossWinner : tossLoser;
   const bowlFirst = tossDecision === 'BAT' ? tossLoser : tossWinner;
+  const turn=(conditions.pitch.dryness-conditions.pitch.grass)*5
+  prepareTeamForMatch(batFirst,players,turn-conditions.dew.intensity*4)
+  prepareTeamForMatch(bowlFirst,players,turn)
 
   // Pre-match rain delay shortens both innings.
   const interruptions: RainInterruption[] = [];
@@ -868,7 +873,9 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
 
   const stBat = inn.batterStats[striker.id];
   const userBowling = inn.bowlingTeamId === ctx.userTeamId;
-  const field: FieldPreset = so
+  const trend=rhythm(live.balls,inn.inningsNum,striker.id)
+  const adapting=!userBowling&&!so&&stBat.balls>=4&&trend>=4
+  const field: FieldPreset = adapting&&!ph.isPowerplay?'DEFENSIVE':so
     ? 'DEATH_CONTAIN'
     : userBowling
     ? ((live.liveFieldPreset as FieldPreset | null) ??
@@ -913,7 +920,12 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
     bowlNorm: live.bowlNorm,
     batReviewsLeft: inn.drsReviewsLeft,
     fieldReviewsLeft: inn.fieldReviewsLeft,
-    bowlerPlan: inn.bowlerPlan ?? 'NORMAL',
+    trend,
+    batCaptain:captainLeadership(battingTeam,ctx.players),
+    reviewBias:battingTeam.policy?.reviews==='Conserve'?-.14:battingTeam.policy?.reviews==='Assertive'?.18:0,
+    fieldBias:bowlingTeam.policy?.reviews==='Conserve'?-.14:bowlingTeam.policy?.reviews==='Assertive'?.18:0,
+    executionBonus:bowlingTeam.policy?.focus==='Execution'?.055:0,
+    bowlerPlan: adapting?(ph.isDeath?'YORKERS':striker.batting.power>74?'WIDE_LINE':'SHORT'):(inn.bowlerPlan??'NORMAL'),
     isPlayoff: live.stage !== 'LEAGUE',
     strikerApproachOverride: battingTeam.tactics.battingPlan?.[striker.id]?.approach,
   };
@@ -1041,6 +1053,12 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
     dismissalType: res.dismissalType,
     fielderId: res.fielder?.id,
     drsReviewed: res.drsReviewed,
+    reviewBy:res.reviewBy,
+    length:res.length,
+    missed:res.missed||undefined,
+    confidence:50+trend*3,
+    xRuns:Number(res.xRuns?.toFixed(3)),
+    xWickets:Number(res.xWickets?.toFixed(4)),
     drsOverturned: res.drsOverturned,
     commentary,
     wagonWheel: res.wagonWheel,

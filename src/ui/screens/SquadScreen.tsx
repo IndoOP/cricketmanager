@@ -1,3 +1,4 @@
+import {ClubPanel} from '../components/ClubPanel'
 import React, { useState, useMemo } from 'react';
 import { Wand2, Plane, Shield, Star, ArrowUp, ArrowDown, GripVertical, Zap, X, Lock, Users, Filter, ChevronDown } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
@@ -181,7 +182,8 @@ export const SquadScreen: React.FC = () => {
   const currentMobileSortLabel = MOBILE_SORT_OPTIONS.find(o => o.value === mobileSort)?.label ?? 'OVR';
 
   return (
-    <div className="min-w-0 space-y-3 sm:space-y-4 animate-slide-up">
+    <div className="squad-room min-w-0 space-y-3 sm:space-y-4 animate-slide-up">
+      <ClubPanel view="squad"/>
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-800 bg-slate-900/90 p-3 sm:p-4">
         <div className="min-w-0 flex-1">
@@ -196,7 +198,7 @@ export const SquadScreen: React.FC = () => {
         <div className="flex w-full sm:w-auto flex-wrap items-center gap-1.5 sm:gap-2">
           <div className="flex flex-1 sm:flex-initial rounded-xl border border-slate-700 bg-slate-950 p-0.5 text-[11px] sm:text-xs">
             <button
-              onClick={() => setXiMode('BAT_FIRST')}
+              data-squad-tab="" onClick={() => setXiMode('BAT_FIRST')}
               className={`flex-1 sm:flex-initial rounded-lg px-2.5 py-1.5 font-bold transition ${
                 xiMode === 'BAT_FIRST' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
               }`}
@@ -204,7 +206,7 @@ export const SquadScreen: React.FC = () => {
               Bat 1st
             </button>
             <button
-              onClick={() => setXiMode('BOWL_FIRST')}
+              data-squad-tab="" onClick={() => setXiMode('BOWL_FIRST')}
               className={`flex-1 sm:flex-initial rounded-lg px-2.5 py-1.5 font-bold transition ${
                 xiMode === 'BOWL_FIRST' ? 'bg-sky-500 text-slate-950' : 'text-slate-400 hover:text-white'
               }`}
@@ -222,7 +224,7 @@ export const SquadScreen: React.FC = () => {
           </button>
 
           <button
-            onClick={autoPickUserXI}
+            data-squad-tab="" onClick={autoPickUserXI}
             disabled={isLocked}
             className="inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 sm:px-4 sm:py-2 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400 disabled:opacity-40"
           >
@@ -234,7 +236,7 @@ export const SquadScreen: React.FC = () => {
       {/* Mobile Compact Section Tabs */}
       <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs lg:hidden">
         <button
-          onClick={() => setMobileTab('XI')}
+          data-squad-tab="" onClick={() => setMobileTab('XI')}
           className={`rounded-lg py-1.5 font-bold transition ${
             mobileTab === 'XI' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
           }`}
@@ -242,7 +244,7 @@ export const SquadScreen: React.FC = () => {
           XI ({xiPlayers.length}/11)
         </button>
         <button
-          onClick={() => setMobileTab('SQUAD')}
+          data-squad-tab="" onClick={() => setMobileTab('SQUAD')}
           className={`rounded-lg py-1.5 font-bold transition ${
             mobileTab === 'SQUAD' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
           }`}
@@ -250,7 +252,7 @@ export const SquadScreen: React.FC = () => {
           Squad ({team.squadIds.length})
         </button>
         <button
-          onClick={() => setMobileTab('COMPARE')}
+          data-squad-tab="" onClick={() => setMobileTab('COMPARE')}
           className={`rounded-lg py-1.5 font-bold transition ${
             mobileTab === 'COMPARE' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
           }`}
@@ -323,7 +325,7 @@ export const SquadScreen: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+                    <div className="xi-controls flex shrink-0 items-center gap-0.5 sm:gap-1">
                       {isCap && <span className="rounded bg-amber-500 px-1 py-0.5 text-[9px] font-black text-slate-950">C</span>}
                       {isVC && <span className="rounded bg-amber-500/30 px-1 py-0.5 text-[9px] font-bold text-amber-300">VC</span>}
                       {isWK && <span className="rounded bg-sky-500 px-1 py-0.5 text-[9px] font-black text-slate-950">WK</span>}

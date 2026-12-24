@@ -1,3 +1,4 @@
+import {reconsider} from './career'
 import { DevelopmentPath, GameState, GroomingState, MatchResult, Player, PlayerTrainingPlan, TagId, Team, TrainingFocus } from './types';
 import { SeededRNG } from './rng';
 import { getPlayerOverall, isBowlerOption, isSpinStyle, recomputePurse } from './playerUtils';
@@ -8,7 +9,7 @@ import { evaluatePlayerTags } from './tags';
 
 export const DEVELOPMENT_CONFIG = {
   seasonCap: 3,
-  xpDivisor: 110,
+  xpDivisor: 76,
   attrTrainingCap: 86,
   intensityMult: { LIGHT: 0.6, NORMAL: 1.0, HEAVY: 1.3 },
   matchBaseXp: 2,
@@ -168,7 +169,7 @@ export function processDailyTeamCondition(state: GameState, rng: SeededRNG): str
     const bowlCoach = team.staff.find((s) => s.role === 'BOWLING_COACH');
     const fieldCoach = team.staff.find((s) => s.role === 'FIELDING_COACH');
 
-    const medicalBonus = team.facilities.medicalCenter * 0.08;
+    const medicalBonus = team.facilities.medicalCenter * 0.08+(team.policy?.medical?.15:0);
     const trainingGroundBonus = team.facilities.trainingGround * 0.12;
 
     for (const pid of team.squadIds) {
@@ -176,11 +177,16 @@ export function processDailyTeamCondition(state: GameState, rng: SeededRNG): str
       if (!player) continue;
 
       // 1. Injury recovery
+      if(team.policy?.focus==="Recovery")player.fatigue=Math.max(0,player.fatigue-1)
+      if(player.riskDays)player.riskDays--
       if (player.injury) {
         const extraHeal = rng.chance(medicalBonus + ((fitnessCoach?.rating ?? 60) - 60) * 0.004) ? 1 : 0;
-        player.injury.daysRemaining = Math.max(0, player.injury.daysRemaining - 1 - extraHeal);
+        player.injury.daysRemaining = Math.max(0, player.injury.daysRemaining - 1 - extraHeal - Number(player.rehab==="PHYSIO" && player.injury.daysRemaining%3===0));
         player.fatigue = Math.max(0, player.fatigue - 10);
         if (player.injury.daysRemaining === 0) {
+          player.recurrence={...player.injury}
+          player.riskDays=player.rehab==='REST'?3:7
+          player.rehab=undefined
           player.injury = null;
           player.physical.fitness = Math.max(82, player.physical.fitness);
           gameEvents.emit('PLAYER_RECOVERED', { playerId: pid, teamId: team.id });
@@ -456,7 +462,8 @@ export function processMonthlyDevelopment(state: GameState, rng: SeededRNG): str
       let gain = (xp / DEVELOPMENT_CONFIG.xpDivisor) * ageRate * (p.hidden.developmentRate / 70) * Math.min(1, room / 10);
 
       // Facility academy bonus for young players
-      if (p.age <= 23) gain *= academyBonus;
+      if (p.age <= 23) gain *= academyBonus*(team.policy?.focus==='Youth'?1.25:1);
+      if(team.policy?.focus==='Recovery')gain*=.92;
 
       // Mentor bonus (bounded +15%..+25%)
       if (g.mentorId === 'COACH') {
@@ -716,14 +723,14 @@ export function applyPostMatchCondition(
 
     // Match injury risk: 0.004 * (proneness/50) * (1 + max(0, fatigue-45)*0.06)
     const matchInjuryProb =
-      FATIGUE_CONFIG.baseMatchInjuryProb *
+      FATIGUE_CONFIG.baseMatchInjuryProb * (p.riskDays? (p.riskDays>7?12:4):1) *
       (p.physical.injuryProneness / 50) *
       (1 + Math.max(0, p.fatigue - 45) * FATIGUE_CONFIG.fatigueInjurySlope);
     if (!p.injury && rng.chance(matchInjuryProb)) {
       const inj = rng.pick(INJURY_TYPES);
       const days = Math.max(2, Math.round(rng.int(inj.minDays, inj.maxDays) * (1 - medicalBonus * 0.3)));
       p.injury = {
-        type: inj.type,
+        type: p.riskDays&&p.recurrence?p.recurrence.type:inj.type,
         severity: inj.severity,
         daysRemaining: days,
         totalDays: days,
@@ -784,6 +791,7 @@ export function processOffSeasonProgression(state: GameState, rng: SeededRNG): s
     const starFactor = getPlayerOverall(p) >= 80 ? 0.6 : getPlayerOverall(p) >= 72 ? 0.8 : 1;
     const retireChance = (p.contract.teamId === null ? baseRetireChance * 1.6 : baseRetireChance) * starFactor;
     if (p.age >= DEVELOPMENT_CONFIG.forcedRetirementAge || rng.chance(retireChance)) {
+      if(p.age<DEVELOPMENT_CONFIG.forcedRetirementAge&&reconsider(state,p))continue
       p.isRetired = true;
       retiredNames.push(p.name);
       if (isHallOfFameEligible(p)) {
@@ -828,6 +836,9 @@ export function resolvePlayerConversation(
     player.happiness = Math.min(99, player.happiness + 15);
     player.playingTimePromise = 'STARTER';
     player.unhappyDays = 0;
+    const peers=team.squadIds.map(id=>state.players[id]).filter(q=>q&&q.id!==player.id&&q.role===player.role&&!q.injury)
+    for(const q of peers)q.morale=Math.max(1,q.morale-3)
+    if(peers.length)(state.bulletins??=[]).unshift({day:state.clock.day,season:state.clock.seasonNumber,title:player.name+' promised a starting role',body:peers.map(q=>q.name).join(', ')+' lost 3 morale over selection competition.'})
     player.rolePromise = {
       role: 'STARTER',
       deadlineDay: state.clock.day + 25,

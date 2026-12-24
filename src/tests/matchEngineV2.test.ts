@@ -353,9 +353,16 @@ describe('Results, win probability and reports', () => {
   });
 
   it('super overs are real: three batters, one bowler, two wickets, repeated until a winner', () => {
+    // All runs use the same database. Only team sheets and the RNG mutate during a match.
+    const db=createInitialDatabase(new SeededRNG(11),'team_mi')
     let found = 0;
     for (let seed = 1; seed < 1500 && found < 2; seed++) {
-      const res = simulateMatch(makeInput(seed, seed % 2 ? 'ven_chinnaswamy' : 'ven_wankhede'));
+      const res = simulateMatch({
+        matchId: 't'+seed, seasonNumber: 1, stage: 'LEAGUE',
+        homeTeam: structuredClone(db.teams.team_mi), awayTeam: structuredClone(db.teams.team_csk),
+        venue: db.venues[seed % 2 ? 'ven_chinnaswamy' : 'ven_wankhede'],
+        players: db.players, rng: new SeededRNG(seed)
+      });
       if (!res.superOverPlayed) continue;
       found++;
       expect(res.winnerId).not.toBeNull();

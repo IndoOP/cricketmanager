@@ -318,7 +318,26 @@ export interface PlayerSeasonHistoryEntry {
   partial?: boolean;
 }
 
+export type Duel = [balls:number,runs:number,outs:number]
+export type Performance = [balls:number,runs:number,wickets:number,dots:number,boundaries:number,xRuns:number,xWickets:number]
 export interface Player {
+  duels?: Record<string,Duel>
+  pairs?: Record<string,number>
+  splits?: Record<string,Performance>
+  lengths?: number[]
+  zones?: number[]
+  development?: {goal?: PlayerRole; weeks?:number; change?:number; loyalty?:number; favourite?:string; years?:number; talks?:number; stayed?:boolean; call?:number; origin?:string; event?:string; preferred?:PlayerRole}
+
+  series?: number[]
+  absence?: string
+  load?: {day:number,balls:number}[]
+  rehab?: 'REST'|'PHYSIO'
+  recurrence?: InjuryState
+  riskDays?: number
+  friendId?:string
+  hype?:number
+  domestic?:{season:number,games:number,runs:number,wickets:number}
+  talk?:{round:number,status:string,closed:boolean,target:number,years:number}
   id: string;
   name: string;
   age: number;
@@ -540,6 +559,24 @@ export interface BoardExpectation {
 }
 
 export interface Team {
+  bidLimits?:Record<string,number>
+  policy?: {
+    pitch?: 'Neutral'|'Green'|'Dry'|'Flat'
+    focus?: 'Balanced'|'Youth'|'Execution'|'Recovery'
+    capacity?: number
+    attendance?: number
+    sponsor?: 'Guaranteed'|'Performance'
+    shop?:number
+    meeting?:number
+    targetWins?:number
+    academy?:number
+    medical?:boolean
+    reviews?: 'Conserve'|'Balanced'|'Assertive'
+  }
+
+  run?:number
+  leaders?:string[]
+  reserve?:Record<string,number>
   id: string;
   name: string;
   shortName: string;
@@ -597,6 +634,13 @@ export interface WagonWheelPoint {
 }
 
 export interface BallEvent {
+  xRuns?:number
+  xWickets?:number
+  missed?:boolean
+  length?:number
+  reviewBy?:'BAT'|'FIELD'
+  confidence?:number
+
   innings: 1 | 2 | 3 | 4; // 3 & 4 for Super Over
   over: number;           // 0-indexed (0..19)
   ballInOver: number;     // 1..6 (legal deliveries)
@@ -906,6 +950,7 @@ export interface AuctionBid {
 }
 
 export interface AuctionState {
+  marqueeIds?:string[]
   isActive: boolean;
   type: 'MEGA' | 'MINI';
   phase: 'RETENTION' | 'LIVE' | 'ACCELERATED' | 'COMPLETED';
@@ -1091,6 +1136,13 @@ export interface GameClock {
 export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
 
 export interface GameState {
+  marketHistory?: {year:number; type:string; sales:[string,string,number,number][]; power:[string,number][]}[]
+
+  rules?:{seconds:number;marquee:number}
+
+  archive?: {season:number,table:StandingsRow[],champion:string}[]
+  bulletins?:{day:number,season:number,title:string,body:string}[]
+  recordScore?:number
   version: number;
   saveId: string;
   saveName: string;

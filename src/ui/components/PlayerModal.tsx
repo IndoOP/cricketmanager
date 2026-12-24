@@ -1,3 +1,4 @@
+import {Dossier} from './ManagerPanels'
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { X, Shield, Plane, Activity, Award } from 'lucide-react';
@@ -82,6 +83,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
           </div>
         </div>
 
+        {game&&<Dossier s={game} p={game.players[player.id]??player}/>}
         {/* Attribute Radar & Condition Trends */}
         <div className="grid gap-4 border-b border-slate-800 bg-[#0D1424]/70 p-4 sm:grid-cols-2">
           <div className="flex items-center justify-center">

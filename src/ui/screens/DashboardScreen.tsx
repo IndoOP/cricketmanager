@@ -1,3 +1,4 @@
+import {ClubPanel} from '../components/ClubPanel'
 import React from 'react';
 import {
   AlertTriangle,
@@ -104,17 +105,23 @@ export const DashboardScreen: React.FC = () => {
 
   return (
     <div className="space-y-4 lg:space-y-5">
-      <div className="space-y-3 lg:hidden">
+
+      <div className="mobile-hub space-y-3 lg:hidden">
         <Card>
           <div className="mb-2 flex items-center justify-between gap-2"><ScorebugTag tone="crimson">Next fixture</ScorebugTag>{nextMatch && <span className="text-xs tabular-nums text-slate-400">Day {nextMatch.day} · Match #{nextMatch.matchNumber}</span>}</div>
           {nextMatch && opponent && nextVenue ? <>
-            <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-[#070B14]/80 p-3">
-              <ClubCrest shortName={team.shortName} color={team.primaryColor} size="md" />
-              <span className="font-display text-sm font-bold text-slate-500">VS</span>
-              <ClubCrest shortName={opponent.shortName} color={opponent.primaryColor} size="md" />
-              <div className="min-w-0"><div className="truncate text-sm font-bold text-white">{opponent.name}</div><div className="truncate text-xs text-slate-400">{nextVenue.name}, {nextVenue.city}</div></div>
+            <div className="match-bill">
+              <div className="match-pair">
+                {[game.teams[nextMatch.homeTeamId], game.teams[nextMatch.awayTeamId]].map((club,i)=>
+                  <React.Fragment key={club.id}>
+                    {i===1&&<i>VS</i>}
+                    <div><span className="club-shield" style={{'--club':club.primaryColor,'--trim':club.secondaryColor} as React.CSSProperties}>{club.shortName}</span>
+                    <strong>{club.name}</strong></div>
+                  </React.Fragment>)}
+              </div>
+              <small>{nextVenue.name} · {nextVenue.city}</small>
             </div>
-            <button onClick={() => { setActiveMatchFixtureId(nextMatch.id); setActiveTab('MATCH_CENTER'); }} className="tap active:scale-[0.98] mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 font-display text-base font-extrabold uppercase tracking-wide text-white focus-visible:ring-2 focus-visible:ring-rose-200"><Tv className="h-5 w-5" />Continue</button>
+            <button onClick={() => { setActiveMatchFixtureId(nextMatch.id); setActiveTab('MATCH_CENTER'); }} className="tap active:scale-[0.98] mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 font-display text-base font-extrabold uppercase tracking-wide text-white focus-visible:ring-2 focus-visible:ring-rose-200"><Tv className="h-5 w-5" />Match centre</button>
           </> : <><p className="text-sm text-slate-400">No upcoming fixture scheduled.</p><button onClick={() => setActiveTab('FIXTURES')} className="tap mt-2 w-full rounded-xl bg-rose-600 text-sm font-bold text-white">Continue</button></>}
         </Card>
 
@@ -147,6 +154,7 @@ export const DashboardScreen: React.FC = () => {
           {game.inbox.length ? <div className="space-y-1.5">{game.inbox.slice(-3).reverse().map((message) => <button key={message.id} onClick={() => setActiveTab('INBOX')} className="tap flex w-full items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 text-left"><span className="truncate text-xs font-semibold text-white">{message.title}</span><span className={`h-2.5 w-2.5 shrink-0 rounded-full ${message.isRead ? 'bg-slate-600' : 'bg-rose-400'}`} /></button>)}</div> : <p className="text-xs text-slate-400">Your inbox is clear.</p>}
         </Card>
       </div>
+      <ClubPanel view="desk"/>
       <div className="hidden space-y-5 lg:block">
       {/* Hero Manager's Desk Banner */}
       <HeroPanel

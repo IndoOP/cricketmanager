@@ -1,3 +1,4 @@
+import {balance,deficit,demand,negotiate,calendar} from './club'
 import { AuctionState, DifficultyLevel, GameState, Player, Team } from './types';
 import { SeededRNG } from './rng';
 import { DIFFICULTY_MODIFIERS, getPlayerOverall, isBowlerOption, recomputePurse } from './playerUtils';
@@ -30,6 +31,7 @@ export function getBidIncrement(currentBidCr: number): number {
 }
 
 export function canTeamBid(team: Team, player: Player, nextBidCr: number, players: Record<string, Player>): boolean {
+  if(nextBidCr>(team.bidLimits?.[player.id]??Infinity))return false
   if (team.squadIds.length >= MAX_SQUAD_SIZE) return false;
   if (player.isOverseas) {
     const overseasCount = team.squadIds.filter((id) => players[id]?.isOverseas).length;
@@ -216,9 +218,10 @@ export function evaluatePlayerAuctionValue(
   }
 
   let mult = 1.0;
+  mult *= 1 + ((player.hype??50)-50)/200
   // Age curve
-  if (player.age <= 24) mult *= 1.12;
-  else if (player.age >= 33) mult *= 0.8;
+  if (player.age <= 24) mult *= 1.35;
+  else if (player.age >= 33) mult *= 0.65;
 
   // Strategy profile
   if (team.aiStrategy === 'BUY_STARS' && ovr >= stats.mean + 2 * stats.sd * 0.75) mult *= 1.22;
@@ -228,6 +231,7 @@ export function evaluatePlayerAuctionValue(
 
   // Positional need
   const squad = team.squadIds.map((id) => players[id]).filter(Boolean);
+  if(deficit([...squad,player])<deficit(squad)) mult*=1.45;
   const sameRoleCount = squad.filter((p) => p.role === player.role).length;
   const wkCount = squad.filter((p) => p.role === 'WICKETKEEPER').length;
   const bowlerCount = squad.filter(isBowlerOption).length;
@@ -257,6 +261,7 @@ export function evaluatePlayerAuctionValue(
   }
 
   // Target-list awareness across the whole queue
+  if(team.bidLimits?.[player.id]!=null)mult*=1.2
   const targets = auction?.teamTargets?.[team.id];
   if (targets && targets.length > 0 && auction) {
     if (targets.includes(player.id)) mult *= 1.25;
@@ -306,6 +311,7 @@ export function computeLotValues(state: GameState): Record<string, number> {
 }
 
 export function prepareRetentionPhase(state: GameState, type: 'MEGA' | 'MINI'): void {
+  for(const t of Object.values(state.teams))delete t.bidLimits
   const rtmRemaining: Record<string, number> = {};
   const retainedByTeam: Record<string, string[]> = {};
 
@@ -337,6 +343,7 @@ export function prepareRetentionPhase(state: GameState, type: 'MEGA' | 'MINI'): 
 export function toggleUserRetention(state: GameState, playerId: string): { ok: boolean; error?: string } {
   const team = state.teams[state.userTeamId];
   const current = state.auction.retainedByTeam[team.id] ?? [];
+  if(state.players[playerId]?.talk?.status==='Walked')return {ok:false,error:'The player ended talks.'}
   const maxRetain = state.auction.type === 'MEGA' ? 5 : MAX_SQUAD_SIZE;
   if (current.includes(playerId)) {
     state.auction.retainedByTeam[team.id] = current.filter((id) => id !== playerId);
@@ -505,7 +512,18 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
     // Only players who really are on this squad can be kept (trades during the window change squads).
     const keptIds = new Set(validRetained(state, team.id).slice(0, maxKeepAllowed));
     // Trades before the auction may break purse / overseas / squad limits; fix what is still broken.
+    if(auction.type==='MINI') for(const id of keptIds){
+      const p=state.players[id]
+      if(p.contract.yearsRemaining>0)continue
+      if(team.id!==state.userTeamId||autoRetainUser){
+        const ask=demand(p)
+        const ceiling=Math.max(p.contract.salaryCr*1.2,intrinsicValue(p,auction.poolStats??computePoolStats(Object.values(state.players)))*1.3)
+        negotiate(state,p,Math.min(ceiling,ask.salary),ask.years)
+      }
+      if(!p.contract.yearsRemaining)keptIds.delete(id)
+    }
     const autoReleased = enforceRetentionLimits(state, team.id, keptIds);
+    auction.retainedByTeam[team.id]=[...keptIds]
     if (autoReleased.length > 0 && team.id === state.userTeamId) {
       state.inbox.unshift({
         id: `msg_retention_autofix_${state.clock.seasonNumber}`,
@@ -554,11 +572,7 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
       recomputePurse(team);
       auction.rtmRemainingByTeam[team.id] = Math.max(0, 5 - team.squadIds.length);
     } else {
-      // MINI: players kept past an expired contract are re-signed on their current salary.
-      for (const pid of team.squadIds) {
-        const p = state.players[pid];
-        if (p && p.contract.yearsRemaining <= 0) p.contract.yearsRemaining = 2;
-      }
+      // Expired contracts have already been negotiated or released.
       team.finances.playerWagesCr = Number(Math.max(0, team.finances.playerWagesCr - releasedSalary).toFixed(2));
       recomputePurse(team);
     }
@@ -587,7 +601,11 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
     orderedQueue.push(...inSet.map((p) => p.id));
   }
 
-  auction.playerQueue = orderedQueue.slice(0, 500);
+  if(state.rules&&state.rules.marquee>0){
+    const priority=[...pool].sort((a,b)=>getPlayerOverall(b)-getPlayerOverall(a)).slice(0,state.rules.marquee).map(p=>p.id)
+    auction.marqueeIds=priority
+    auction.playerQueue=[...priority,...orderedQueue.filter(id=>!priority.includes(id))].slice(0,500)
+  }else auction.playerQueue = orderedQueue.slice(0, 500);
   auction.poolStats = computePoolStats(auction.playerQueue.map((id) => state.players[id]).filter(Boolean));
   refreshMarket(state);
   auction.teamTargets = buildAiAuctionTargetPlans(state);
@@ -632,7 +650,7 @@ export function advanceToNextAuctionPlayer(state: GameState): void {
   auction.highestBidderTeamId = null;
   auction.bidHistory = [];
   auction.passedTeamIds = [];
-  auction.timerSeconds = 10;
+  auction.timerSeconds = state.rules?.seconds??10;
   auction.awaitingRtmTeamId = null;
   auction.rtmStage = null;
   auction.rtmOriginalPriceCr = undefined;
@@ -664,7 +682,7 @@ export function placeAuctionBid(state: GameState, teamId: string): boolean {
     amountCr: nextAmount,
     timestamp: Date.now(),
   });
-  auction.timerSeconds = 8;
+  auction.timerSeconds = (state.rules?.seconds??10)-2;
   return true;
 }
 
@@ -687,6 +705,7 @@ export function stepAiAuctionTick(
   const aiTeams = Object.values(state.teams).filter(
     (t) =>
       (autoBidUser || t.id !== state.userTeamId) &&
+      t.squadIds.length < MAX_SQUAD_SIZE - 1 &&
       t.id !== auction.highestBidderTeamId &&
       !auction.passedTeamIds.includes(t.id) &&
       canTeamBid(t, player, nextAmount, state.players)
@@ -698,7 +717,8 @@ export function stepAiAuctionTick(
 
   const interested: { team: Team; weight: number }[] = [];
   for (const t of aiTeams) {
-    const ceiling = (values[t.id] ?? 0) * (1 + heat);
+    const premium=t.aiStrategy==='BUY_STARS'?1.45:t.aiStrategy==='VALUE_HUNTER'?.45:t.aiStrategy==='YOUTH_FOCUS'&&player.age<=23?1.35:1
+    const ceiling = (values[t.id] ?? 0) * (1 + heat*premium);
     if (nextAmount <= ceiling) {
       // Teams with the most headroom are the most eager to raise the paddle.
       interested.push({ team: t, weight: Math.max(0.05, (ceiling - nextAmount) / Math.max(0.2, nextAmount) + 0.08) });
@@ -1062,6 +1082,7 @@ export function completeAuction(state: GameState): void {
       recomputePurse(team);
     }
 
+    balance(state,team)
     const sel = autoPickPlayingXI(team, state.players);
     team.playingXIIds = sel.playingXIIds;
     team.impactPlayerIds = sel.impactPlayerIds;
@@ -1074,6 +1095,15 @@ export function completeAuction(state: GameState): void {
     team.wicketkeeperId = sel.wicketkeeperId;
   }
 
+  calendar(state)
+  const archive=state.marketHistory??=[]
+  const year=state.clock.seasonNumber
+  const stats=state.auction.poolStats??computePoolStats(Object.values(state.players))
+  if(!archive.some(x=>x.year===year))archive.push({
+    year,type:state.auction.type,
+    sales:state.auction.soldLog.map(x=>[x.playerId,x.teamId,x.priceCr,Number(intrinsicValue(state.players[x.playerId],stats).toFixed(2))]),
+    power:Object.values(state.teams).map((t):[string,number]=>[t.id,Number((t.playingXIIds.reduce((v,id)=>v+getPlayerOverall(state.players[id]),0)/Math.max(1,t.playingXIIds.length)).toFixed(1))]).sort((a,b)=>b[1]-a[1])
+  })
   // Post auction grade to inbox
   const userTeam = state.teams[state.userTeamId];
   const avgOvr = Math.round(

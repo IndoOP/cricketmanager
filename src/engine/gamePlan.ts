@@ -139,7 +139,7 @@ export function autoOptimiseBowlingGrid(
 ): (string | null)[] {
   const xi = (team.bowlFirstXIIds?.length === 11 ? team.bowlFirstXIIds : team.playingXIIds)
     .map((id) => players[id])
-    .filter((p): p is Player => Boolean(p && !p.injury));
+    .filter((p): p is Player => Boolean(p && !p.injury && !p.absence));
 
   const bowlers = xi.filter((p) => isBowlerOption(p));
   const pool = bowlers.length >= 5 ? bowlers : xi.slice(0, 6);

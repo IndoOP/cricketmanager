@@ -1,3 +1,6 @@
+import {identity} from '../../engine/individuality'
+import {manage} from '../components/ManagerPanels'
+import {ClubPanel} from '../components/ClubPanel'
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Play,
@@ -361,11 +364,13 @@ export const MatchCenterScreen: React.FC = () => {
   const isUserBowling = activeInn?.bowlingTeamId === game.userTeamId;
   const userTeam = game.teams[game.userTeamId];
   const isUserMatch = fixture.homeTeamId === game.userTeamId || fixture.awayTeamId === game.userTeamId;
+  const batMode=prematch?.userWon?tossChoice==='BAT':prematch?.ai?.decision==='BOWL'
+  const decided=prematch&&(!prematch.userWon||!!tossChoice)
   const xiValidationErrors = isUserMatch
     ? Array.from(
         new Set([
-          ...validateXI(userTeam, game.players, userTeam.batFirstXIIds ?? userTeam.playingXIIds, userTeam.batFirstImpactIds ?? userTeam.impactPlayerIds),
-          ...validateXI(userTeam, game.players, userTeam.bowlFirstXIIds ?? userTeam.playingXIIds, userTeam.bowlFirstImpactIds ?? userTeam.impactPlayerIds),
+          ...(!decided||batMode?validateXI(userTeam, game.players, userTeam.batFirstXIIds ?? userTeam.playingXIIds, userTeam.batFirstImpactIds ?? userTeam.impactPlayerIds):[]),
+          ...(!decided||!batMode?validateXI(userTeam, game.players, userTeam.bowlFirstXIIds ?? userTeam.playingXIIds, userTeam.bowlFirstImpactIds ?? userTeam.impactPlayerIds):[]),
         ])
       )
     : [];
@@ -559,7 +564,8 @@ export const MatchCenterScreen: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5 pb-36 animate-slide-up lg:pb-0">
+    <div className="space-y-5 pb-[calc(220px+env(safe-area-inset-bottom))] animate-slide-up lg:pb-0">
+      {!live&&!fixture.played&&isUserMatch&&fixture&&prematch&&<ClubPanel view="match" opponent={fixture.homeTeamId===game.userTeamId?fixture.awayTeamId:fixture.homeTeamId} mode={decided?(batMode?'BAT_FIRST':'BOWL_FIRST'):undefined}/>}
       {live && activeInn && !live.finishedResult && (() => {
         const battingTeam = game.teams[activeInn.battingTeamId];
         const bowlingTeam = game.teams[activeInn.bowlingTeamId];
@@ -649,7 +655,7 @@ export const MatchCenterScreen: React.FC = () => {
             </div>
           </section>
 
-          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-700 bg-[#0D1424]/[.98] px-2 pt-2 pb-safe shadow-2xl backdrop-blur lg:hidden">
+          <div className="match-controls fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-40 border-t border-slate-700 bg-[#0D1424]/[.98] px-2 pt-2 pb-safe shadow-2xl backdrop-blur lg:hidden">
             <div className="mb-1 flex min-h-6 items-center justify-between gap-2 px-1 text-[11px]">
               <span className="truncate text-slate-300">{live.awaitingBowlerSelection ? `Choose bowler for over ${activeInn.over + 1}` : live.awaitingBatterSelection ? 'Choose next batter' : isPlaying ? 'Auto-playing' : 'Paused'}</span>
               {(live.awaitingBowlerSelection || live.awaitingBatterSelection) && <button onClick={() => live.awaitingBowlerSelection ? bowlerChoices[0] && handleChooseBowler(bowlerChoices[0]) : handleChooseBatter()} className="tap active:scale-[0.98] shrink-0 rounded-lg bg-amber-500 px-3 text-xs font-black text-slate-950">Auto-pick</button>}
@@ -690,8 +696,14 @@ export const MatchCenterScreen: React.FC = () => {
         </div>;
       })()}
 
+      {isUserMatch&&!fixture.played&&!live&&<details className="ops"><summary>Captain’s review plan</summary>
+       <p>Two reviews per innings for each side. Successful reviews are retained. Leadership and match situation influence the captain’s call.</p>
+       <div className="ops-tabs">{(['Conserve','Balanced','Assertive'] as const).map(r=><button key={r} aria-pressed={(userTeam.policy?.reviews??'Balanced')===r} onClick={()=>manage((_,t)=>{(t.policy??={}).reviews=r})}>{r}</button>)}</div></details>}
+      {live&&activeInn&&game.players[activeInn.strikerId]&&game.players[activeInn.currentBowlerId]&&!live.finishedResult&&<section className="ops"><h2>Match pulse <em>Reviews · Bat {activeInn.drsReviewsLeft} / Field {activeInn.fieldReviewsLeft}</em></h2>
+      <p>{game.players[activeInn.strikerId]?.name} · {identity(game.players[activeInn.strikerId]).bat} vs {identity(game.players[activeInn.currentBowlerId]).bowl}</p>
+      <p>Last delivery · confidence {live.balls.at(-1)?.confidence??50}/100 · {live.balls.at(-1)?.missed?'Missed target':'On plan'} {live.balls.at(-1)?.reviewBy&&(' · '+live.balls.at(-1)?.reviewBy+' review '+(live.balls.at(-1)?.drsOverturned?'successful':'lost'))}</p></section>}
       {/* Pre-Match / Header Banner */}
-      <div className={`rounded-2xl border border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-950 p-5 shadow-xl ${live ? 'hidden lg:block' : ''}`}>
+      <div className={`match-card rounded-2xl border border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-950 p-5 shadow-xl ${live ? 'hidden lg:block' : ''}`}>
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
@@ -701,7 +713,14 @@ export const MatchCenterScreen: React.FC = () => {
               <span>•</span>
               <span>{venue?.name}</span>
             </div>
-            <div className="mt-2 flex items-center gap-3">
+            <div className="match-pair mt-3 lg:hidden">
+                {[home,away].map((club,i)=><React.Fragment key={club.id}>
+                  {i===1&&<i>VS</i>}
+                  <div><span className="club-shield" style={{'--club':club.primaryColor,'--trim':club.secondaryColor} as React.CSSProperties}>{club.shortName}</span>
+                  <strong>{club.name}</strong></div>
+                </React.Fragment>)}
+              </div>
+              <div className="mt-2 hidden items-center gap-3 lg:flex">
               <span className="rounded-lg px-2.5 py-1 text-xs font-black text-white" style={{ backgroundColor: home.primaryColor }}>
                 {home.shortName}
               </span>
@@ -718,9 +737,9 @@ export const MatchCenterScreen: React.FC = () => {
           </div>
 
           {!fixture.played && !live && (
-            <div className="flex flex-wrap gap-2">
+            <div className="match-actions flex flex-wrap gap-2">
               <button
-                onClick={() => quickSimFixture(fixture.id)}
+                onClick={() => quickSimFixture(fixture.id,prematch?.userWon?tossChoice??undefined:undefined,decided?batMode:undefined)}
                 disabled={isXIInvalid}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 border border-slate-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-40"
               >

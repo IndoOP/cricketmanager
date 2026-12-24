@@ -338,7 +338,7 @@ function buildRealPlayer(
   return template;
 }
 
-export function autoPickPlayingXI(team: Team, players: Record<string, Player>): {
+export function autoPickPlayingXI(team: Team, players: Record<string, Player>, pitchBias=0): {
   playingXIIds: string[];
   impactPlayerIds: string[];
   captainId: string | null;
@@ -346,11 +346,11 @@ export function autoPickPlayingXI(team: Team, players: Record<string, Player>): 
   wicketkeeperId: string | null;
 } {
   const effectiveScore = (p: Player) =>
-    getPlayerOverall(p) + (p.form - 50) * 0.08 - Math.max(0, p.fatigue - 45) * 0.25;
+    getPlayerOverall(p) + (p.role.includes("SPIN")?pitchBias:p.role.includes("PACE")?-pitchBias:0) + (p.form - 50) * 0.08 - Math.max(0, p.fatigue - 45) * 0.25;
 
   const available = team.squadIds
     .map((id) => players[id])
-    .filter((p) => p && !p.injury)
+    .filter((p) => p && !p.injury && !p.absence)
     .sort((a, b) => effectiveScore(b) - effectiveScore(a));
 
   const picked: Player[] = [];
@@ -433,9 +433,9 @@ export function autoPickPlayingXI(team: Team, players: Record<string, Player>): 
  * Prepares an AI-controlled team for a match by re-picking its Playing XI and Impact Subs
  * excluding any injured players. User-controlled teams keep their chosen XIs.
  */
-export function prepareTeamForMatch(team: Team, players: Record<string, Player>): void {
+export function prepareTeamForMatch(team: Team, players: Record<string, Player>, pitchBias=0): void {
   if (team.isUserControlled) return;
-  const sel = autoPickPlayingXI(team, players);
+  const sel = autoPickPlayingXI(team, players,pitchBias);
   team.playingXIIds = sel.playingXIIds;
   team.impactPlayerIds = sel.impactPlayerIds;
   team.batFirstXIIds = sel.playingXIIds;

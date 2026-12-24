@@ -1,3 +1,4 @@
+import {Compare} from '../components/ManagerPanels'
 import React, { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, BarChart3, Search } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
@@ -247,6 +248,7 @@ export const StatsAnalysisScreen: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <Compare s={game}/>
       {/* Header & Scope Controls */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

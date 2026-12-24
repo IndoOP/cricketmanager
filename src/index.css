@@ -219,10 +219,10 @@
   }
 }
 
-/* Compact density mode for phones (13px base text, tighter padding/gaps) */
+/* Phone typography */
 @media (max-width: 639px) {
   html {
-    font-size: 13px;
+    font-size: 15px;
   }
   .hero-panel {
     padding: 0.875rem;
@@ -434,10 +434,10 @@
   animation: pulseRing 1.8s infinite;
 }
 .animate-slide-up {
-  animation: slideUpFade 0.3s ease-out forwards;
+  animation: slideUpFade 0.3s ease-out;
 }
 .animate-fade-in {
-  animation: fadeIn 0.22s ease-out forwards;
+  animation: fadeIn 0.22s ease-out;
 }
 .animate-scale-in {
   animation: scaleIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
@@ -462,7 +462,7 @@
 /* Staggered list entrance */
 .animate-stagger > * {
   opacity: 0;
-  animation: slideUpFade 0.25s ease-out forwards;
+  animation: slideUpFade 0.25s ease-out;
 }
 .animate-stagger > *:nth-child(1) { animation-delay: 0.04s; }
 .animate-stagger > *:nth-child(2) { animation-delay: 0.08s; }
@@ -488,3 +488,204 @@
   transform: translateY(-6px);
   transition: opacity 0.15s ease-in, transform 0.15s ease-in;
 }
+
+/* Franchise selection and shared sports typography */
+.lobby {
+  min-height:100dvh; color:#f6f9ff; background:radial-gradient(ellipse at 50% 0,#13203b,transparent 62%),#070b14;
+  padding:env(safe-area-inset-top) max(14px,env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
+}
+.lobby-wrap {max-width:1160px;margin:auto}
+.lobby-bar,.lobby-bar>div,.install-action,.resume,.start-career,.lobby-title,.club-info small {display:flex;align-items:center;gap:10px}
+.lobby-bar{justify-content:space-between;height:76px;font:800 22px 'Barlow Condensed';letter-spacing:.04em}
+.install-action{font:600 13px Inter,sans-serif;justify-content:center;min-height:44px;color:#e6edf9;background:#162139;border:1px solid #32435f;padding:0 15px;border-radius:12px}
+.install-help{margin:auto;background:#111c30;border:1px solid #30415b;color:#fff;width:min(90vw,400px);padding:18px 22px 24px;border-radius:20px}
+.install-help::backdrop{background:#020713c9;backdrop-filter:blur(6px)}
+.install-help p{margin-top:12px;line-height:1.55;color:#c6d0df;font-size:15px}
+.lobby-hero{isolation:isolate;position:relative;overflow:hidden;padding:32px 4%;border-radius:22px;border:1px solid #334361;background:linear-gradient(90deg,#101a32 22%,#101a32c9 44%,transparent 83%),url(/stadium.svg) right 47% / 78% auto no-repeat,#101a32}
+.hero-copy>span{display:flex;align-items:center;gap:9px;color:#ff8299;font-size:11px;letter-spacing:.19em;font-weight:800}
+.hero-copy>span:before{content:'';width:23px;height:3px;background:#ff395d;transform:skew(-24deg)}
+.hero-copy h1{font:800 clamp(45px,7vw,88px)/1 'Barlow Condensed';text-transform:uppercase;transform:skew(-8deg);margin:6px 0 12px;letter-spacing:-.02em}
+.hero-copy em{font-style:normal;color:#fff}
+.hero-copy p{font-size:15px;color:#c6d1e6}
+.hero-ball{position:absolute;width:15%;top:50%;right:17%;transform:translateY(-50%) rotate(-13deg);filter:drop-shadow(0 16px 20px #090e25b0);z-index:-1}
+.lobby-hero:before{content:'';position:absolute;right:23%;width:34%;height:58%;top:38%;background:linear-gradient(90deg,transparent,#fa325a);clip-path:polygon(0 100%,100% 0,100% 24%,33% 94%,86% 55%,100% 46%,100% 76%);z-index:-2}
+.lobby-layout,.lobby-footer{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(345px,1fr);gap:24px;margin-top:24px}
+.club-picker,.career-card{padding:23px;background:linear-gradient(135deg,#111c30,#0d1526);border:1px solid #233049;border-radius:18px;height:100%}
+.lobby-title{font:700 23px 'Barlow Condensed';text-transform:uppercase;letter-spacing:.015em;margin-bottom:18px}
+.lobby-title span{font:700 12px Inter;color:#ff7894;letter-spacing:.06em;border-right:1px solid #35415b;padding-right:10px}
+.club-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.club-grid button,.chosen-club{border-radius:12px;background:linear-gradient(115deg,color-mix(in srgb,var(--club) 19%,#121c30),#141e32 76%);border:1px solid #293750}
+.club-grid button{display:flex;align-items:center;gap:14px;padding:11px;text-align:left;min-height:74px;position:relative;transition:background .18s,border-color .18s}
+.club-grid button:hover,.install-action:hover{border-color:#667997}
+.club-grid button[aria-pressed=true]{border-color:#ff5478;box-shadow:inset 0 0 0 1px #ff5478;background:linear-gradient(115deg,#422137,#201d34)}
+.club-shield{display:inline-grid;place-items:center;flex:none;width:48px;height:52px;padding-bottom:4px;clip-path:polygon(50% 0,98% 12%,92% 72%,76% 87%,50% 100%,24% 87%,8% 72%,2% 12%);background:linear-gradient(115deg,#ffffff3a,transparent 44%,#0003 45%),linear-gradient(0deg,var(--trim,#eef) 16%,transparent 16%),linear-gradient(#0002,#0005),var(--club);font:800 18px 'Barlow Condensed';color:#fff;text-shadow:0 1px 3px #000}
+.club-info strong,.chosen-club strong{display:block;font-size:14px;line-height:1.3}
+.club-info small,.chosen-club small{color:#acbad2;font-size:12px;margin-top:5px;gap:5px}
+.club-info svg{color:#edc278}
+.chosen-club{padding:14px;border-left:4px solid var(--club);margin-bottom:20px}
+.chosen-club strong{font-size:18px}
+.chosen-club small{display:block;text-transform:capitalize}
+.career-card label{font:700 11px Inter;letter-spacing:.09em;text-transform:uppercase;margin-bottom:9px;color:#a4b5cc}
+.career-card button{min-height:46px}
+.career-card button[aria-pressed=true]{background:#392036;border-color:#f94870;color:#ff9fb1}
+.start-career,.resume{color:white;font-weight:700;justify-content:center;width:100%;border-radius:12px;background:linear-gradient(120deg,#f12854,#c21247);box-shadow:0 6px 24px #c617432a;min-height:52px!important}
+.resume{margin-top:16px;padding:10px 18px;background:#182a42;border:1px solid #324563;box-shadow:none;justify-content:start}
+.resume span{color:#ccd5e8;font-size:13px;margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lobby-tools{display:grid;gap:10px;align-content:start}
+.lobby-tools>*{min-height:44px}
+.lobby-tools input{min-width:0}
+.lobby button:active,.game-dock button:active,.start-career:active{transform:scale(.97)}
+button:focus-visible,summary:focus-visible{outline:2px solid #8be3ff;outline-offset:2px}
+button:not(:disabled),summary{cursor:pointer}
+.match-bill{background:linear-gradient(180deg,#101a3550,#070d21c9),url(/stadium.svg) center/cover;border-radius:14px;text-align:center;padding:18px 8px 12px;color:#fff}
+.match-pair{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:4px}
+.match-pair strong{display:block;margin:6px auto;font:700 18px/1.08 'Barlow Condensed';max-width:125px;min-height:2.16em}
+.match-pair i{font:800 24px 'Barlow Condensed';color:#ffe9f0}
+.match-bill small{font-size:12px;color:#d5e3f8}
+.game-bar small{display:block;font:700 10px Inter;color:#a5b6cf;letter-spacing:.08em}
+.game-bar{padding-top:calc(9px + env(safe-area-inset-top));flex-wrap:nowrap}
+.game-bar button:first-child{max-width:39vw;line-height:1.2}
+.game-dock{box-shadow:0 -6px 22px #02061145}
+.game-dock button{position:relative;gap:4px}
+.game-dock [aria-current=page]{color:#ff7592;background:linear-gradient(#ff31582b,transparent)}
+.game-dock [aria-current=page]:before{content:'';position:absolute;top:0;left:24%;right:24%;height:3px;background:#ff4b76;border-radius:0 0 8px 8px}
+.floodlight-glow aside nav button{min-height:39px}
+.floodlight-glow aside .install-action{width:100%}
+.floodlight-glow main details>summary{padding-block:8px;line-height:1.4}
+@media(min-width:1024px){
+  .floodlight-glow aside{position:sticky;top:0;height:100dvh}
+  .floodlight-glow main{max-width:1640px;margin-inline:auto;width:100%}
+}
+@media(max-width:1023px){
+  .lobby-layout,.lobby-footer{grid-template-columns:1fr;gap:14px;margin-top:16px}
+  .lobby-wrap{max-width:720px}
+  .lobby-hero{padding:22px 5%}
+  .lobby-bar{height:66px}
+  .club-picker,.career-card{padding:16px}
+  .club-grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+  .club-grid button{padding:5px 0;justify-content:center;min-height:56px}
+  .club-info{display:none}
+  .lobby-title{margin-bottom:12px;font-size:20px}
+  .career-card .mb-5{margin-bottom:14px}
+  .chosen-club{margin-bottom:14px;padding:10px 12px}
+  .chosen-club strong{font-size:16px}
+  .game-dock svg{width:21px;height:21px}
+  .floodlight-glow main{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+  .floodlight-glow main input:not([type=checkbox],[type=radio],[type=range]),.floodlight-glow main select{font-size:16px;min-height:40px;max-width:100%}
+  .floodlight-glow main button{touch-action:manipulation}
+  .floodlight-glow main details>summary{min-height:44px}
+  .floodlight-glow main table{font-variant-numeric:tabular-nums}
+}
+@media(max-width:600px){
+  .lobby-hero{padding:19px 14px;border-radius:16px;background-size:auto,auto 100%}
+  .hero-copy h1{font-size:clamp(32px,10vw,52px);margin:7px 0}
+  .hero-copy>span{font-size:9px}
+  .hero-copy p{font-size:11px}
+  .hero-ball{right:7%;width:21%}
+  .lobby-hero:before{right:17%;height:42%}
+  .lobby-bar{font-size:18px}
+  .install-action{padding:0 11px;font-size:12px}
+  .club-picker,.career-card{padding:13px}
+  .club-grid .club-shield{width:clamp(34px,10vw,44px);height:clamp(38px,11vw,48px);font-size:15px}
+  .club-grid button{border-radius:10px}
+  .club-grid{gap:6px}
+  .lobby-layout{gap:12px;margin-top:12px}
+  .career-card button{min-height:44px}
+  .career-card button[aria-pressed]{font-size:12px}
+  .career-card label{margin-bottom:6px}
+  .lobby-tools input{font-size:16px}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}
+}
+.dock-count{position:absolute;top:3px;left:55%;border:2px solid #0d1424;background:#e11d48;color:#fff;font:bold 10px Inter;border-radius:12px;padding:1px 4px}
+@media(min-width:1024px){
+  .match-card .match-pair{display:none}
+  .career-card{display:flex;flex-direction:column}
+  .career-card .start-career{margin-top:auto}
+}
+@media(max-width:1023px){
+  [data-squad-tab]{min-height:42px;font-size:12px}
+  .xi-controls button{min-width:32px;min-height:40px;display:grid;place-items:center}
+  .xi-controls button svg{width:16px;height:16px}
+  .match-card{padding:14px;background:linear-gradient(#0d1631c9,#071122ed),url(/stadium.svg) center top / auto 220px no-repeat,#0b1322}
+  .match-card>div:first-child{flex-direction:column;align-items:stretch}
+  .match-card>div:first-child>div:first-child>div:first-child{color:#d6e6fa;flex-wrap:wrap;gap:5px;font-size:11px}
+  .match-card .match-pair{text-align:center;color:white}
+  .match-card .match-pair+p{text-align:center;color:#cbdaee}
+  .match-actions{display:grid;grid-template-columns:1fr 1.45fr}
+  .match-actions button{min-height:46px;padding:6px;justify-content:center;font-size:12px}
+  .match-actions button:last-child{grid-column:1/-1}
+  .match-controls{padding-bottom:8px}
+  .floodlight-glow main:has(.match-controls) .sticky.top-0{top:calc(62px + env(safe-area-inset-top))}
+}
+@media(max-width:370px){
+  .xi-controls button{min-width:28px}
+}
+
+/* Department panels share the same controls on phone and desktop. */
+.ops {
+  --ops-accent:#67e8d2;
+  color:#e9f0ff; background:linear-gradient(115deg,#122037,#0e1729 75%);
+  border:1px solid #283750; border-radius:16px; padding:16px;
+  font:500 13px/1.52 Inter,sans-serif; min-width:0; overflow-wrap:anywhere;
+  box-shadow:0 6px 20px #03081722;
+}
+.ops h2,.ops summary,.ops h3 {display:flex;align-items:center;gap:9px;color:white;font:700 20px/1.1 'Barlow Condensed';text-transform:uppercase;letter-spacing:.015em}
+.ops h3{font-size:17px;color:#c5d2e9;margin:16px 0 10px}
+.ops summary{cursor:pointer;list-style:none;min-height:32px;font-size:17px}
+.ops summary::after{content:'+';margin-left:auto;color:#a5b6cc;font:500 19px Inter}
+.ops[open]>summary::after,.ops details[open]>summary::after{content:'−'}
+.ops summary::-webkit-details-marker{display:none}
+.ops summary svg,.ops h2 svg{color:#ff6788;width:19px;height:19px}
+.ops em{font:700 12px Inter;margin-left:auto;color:var(--ops-accent);text-align:right}
+.ops p{color:#bac7da;font-size:13px;line-height:1.55;margin:9px 0}
+.ops>details{border-top:1px solid #2a3952;margin-top:10px;padding-top:6px}
+.ops label{display:flex;flex-direction:column;gap:5px;min-width:0;margin-block:9px;color:#c4d2e9;font-size:12px}
+.ops select,.ops input,.ops button{min-height:42px;color:#e4ecfe;border:1px solid #35445c;background:#182740;border-radius:10px;padding:9px 12px;min-width:0;font:600 13px Inter;transition:background .15s}
+.ops select,.ops input{display:block;width:100%;max-width:100%;background:#0a1323}
+.ops select option{background:#10192b;color:#fff}
+.ops button{display:inline-flex;align-items:center;justify-content:center;gap:6px;margin:3px 5px 3px 0}
+.ops button:hover:not(:disabled){background:#293d5d}
+.ops button:disabled{opacity:.55;cursor:default}
+.ops button[aria-pressed=true]{background:#c51946;border-color:#f5436b;color:white}
+.ops-tabs,.ops-actions{display:flex;gap:4px;margin:14px 0;padding:4px;background:#070f20;border-radius:13px}
+.ops-tabs button,.ops-actions button{flex:1;margin:0;background:transparent;border-color:transparent;padding:7px 5px}
+.ops-grid,.ops-split{display:grid;gap:8px;margin-block:12px;grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}
+.ops-grid>div,.ops-data{background:#091426;border:1px solid #25344f;border-radius:12px;padding:10px 12px;color:#b3c1d9;text-transform:capitalize;font-size:12px}
+.ops-grid b{display:block;color:#fff;font:700 22px 'Barlow Condensed'}
+.ops-split{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ops-line,.limit-row{display:flex;align-items:center;justify-content:space-between;gap:9px;min-height:38px;padding:6px 0;border-bottom:1px solid #2a3952}
+.ops-line button{background:none;border:0;text-align:left;justify-content:start;padding:0}
+.ops-line strong,.ops-data strong{color:var(--ops-accent);font-size:12px}
+.ops-line .premium{color:#ffaf83}
+.ops-line span{color:#b1c2da}
+.ops-chart{width:min(100%,280px);margin:auto}
+.ops-pitch{margin:12px auto;width:min(100%,260px);border:2px solid #748298;border-radius:6px;overflow:hidden;text-align:center;color:white}
+.ops-pitch div{padding:11px 0;border-bottom:1px solid #ffffff38}
+.ops-data{margin-top:8px}
+.ops-data p{text-transform:none;font-size:12px;margin:4px 0}
+.ops-scroll{max-height:340px;overflow:auto;overscroll-behavior:contain}
+.limit-row input{width:74px}
+.limit-row span{flex:1}
+.limit-row small{display:block;color:#b3c3dc}
+.limit-row button{padding:7px}
+.auction-call{border-color:#89573b;background:linear-gradient(120deg,#2f2133,#101c32)}
+.auction-call h2 em,.auction-call svg{color:#ffd58d}
+.call-line{font:700 21px 'Barlow Condensed';margin-top:10px;animation:slideUpFade .23s ease-out}
+@media (max-width:639px) {
+  .ops{padding:12px}
+  .ops-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+  .ops-grid>div{padding:8px}
+  .ops-grid b{font-size:18px}
+  .ops-grid>div:first-child:nth-last-child(2),.ops-grid>div:first-child:nth-last-child(2)~div{grid-column:span 3}
+  .ops-line,.limit-row{font-size:12px;gap:5px}
+  .ops-tabs button,.ops-actions button{font-size:12px;min-height:44px;padding-inline:3px}
+  .ops h2{font-size:18px}
+  .ops em{max-width:50%;font-size:11px}
+  .ops summary{min-height:40px}
+  .ops button{min-height:44px}
+  .ops-scroll .ops-line{display:grid;grid-template-columns:1.4fr .7fr 1fr}
+}
+.voice-switch{font-size:12px;font-weight:700;background:#16233c;color:#c5d3e7;padding:8px 14px;border-radius:24px;border:1px solid #374961;min-height:44px}
+.voice-switch[aria-pressed=true]{color:#72e8d2;background:#103735;border-color:#387c7c}

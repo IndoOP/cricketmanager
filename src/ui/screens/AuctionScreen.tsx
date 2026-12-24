@@ -1,3 +1,6 @@
+import {AuctionDesk,MarketHistory} from '../components/AuctionDesk'
+import {canTeamBid} from '../../engine/auctionEngine'
+import {ClubPanel} from '../components/ClubPanel'
 import React, { useEffect, useRef, useState } from 'react';
 import { Gavel, FastForward, Hand, SkipForward, Check, Sparkles, List, X } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
@@ -26,6 +29,24 @@ export const AuctionScreen: React.FC = () => {
   } = useGameStore();
 
   const auction = game?.auction;
+  const [voice,setVoice]=useState(false)
+  const call=useRef<HTMLAudioElement|null>(null)
+  const lastSales=useRef(auction?.soldLog.length??0)
+  useEffect(()=>()=>{call.current?.pause()},[])
+  useEffect(()=>{
+    const sales=auction?.soldLog.length??0
+    const sold=sales>lastSales.current
+    lastSales.current=sales
+    if(!voice||!auction||auction.awaitingRtmTeamId)return
+    const count=auction.timerSeconds
+    const cue=sold?'sold':!auction.highestBidderTeamId?null:count===2?'final':count===4?'once':count===6?'advance':null
+    if(!cue)return
+    const clip=call.current??=new Audio()
+    clip.src='/'+cue+'.wav'
+    clip.volume=.7
+    void clip.play().catch(err=>{if(err.name!=='AbortError')setVoice(false)})
+  },[voice,auction?.timerSeconds,auction?.soldLog.length,auction?.currentPlayerId,auction?.awaitingRtmTeamId,auction?.highestBidderTeamId])
+  const voiceToggle=<button className="voice-switch" aria-pressed={voice} onClick={()=>{call.current?.pause();setVoice(!voice)}}>Auctioneer voice · {voice?'On':'Off'}</button>
   const prevSoldCountRef = useRef<number>(auction?.soldLog.length ?? 0);
   const [soldBanner, setSoldBanner] = useState<{ playerName: string; teamShort: string; teamColor: string; priceCr: number } | null>(null);
   const [showAllLots, setShowAllLots] = useState(false);
@@ -54,15 +75,15 @@ export const AuctionScreen: React.FC = () => {
       }
     }
     prevSoldCountRef.current = auction.soldLog.length;
-  }, [auction?.soldLog.length, auction, game]);
+  }, [auction?.soldLog.length, auction?.type]);
 
   useEffect(() => {
     if (!auction?.isActive || auction.phase === 'RETENTION' || auction.phase === 'COMPLETED') return;
     const t = setInterval(() => {
       tickAiAuction();
-    }, 900);
+    }, voice?1200:900);
     return () => clearInterval(t);
-  }, [auction?.isActive, auction?.phase, tickAiAuction]);
+  }, [auction?.isActive, auction?.phase, tickAiAuction,voice]);
 
   if (!game || !auction) return null;
 
@@ -71,6 +92,7 @@ export const AuctionScreen: React.FC = () => {
   if (auction.phase === 'COMPLETED' || !auction.isActive) {
     return (
       <div className="space-y-4 animate-slide-up">
+        <MarketHistory s={game}/>
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-lg font-black text-white">Auction Completed</h2>
           <p className="mt-1 text-sm text-slate-400">
@@ -133,6 +155,9 @@ export const AuctionScreen: React.FC = () => {
 
     return (
       <div className="space-y-4 pb-[190px] animate-slide-up lg:pb-0">
+      {voiceToggle}
+        <AuctionDesk s={game}/>
+        <ClubPanel view="contracts"/>
         <section className="space-y-3 lg:hidden">
           <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
             <h2 className="text-lg font-black text-white">Choose Retentions</h2>
@@ -258,6 +283,8 @@ export const AuctionScreen: React.FC = () => {
 
   return (
     <div className="space-y-5 pb-28 animate-slide-up lg:pb-0">
+      {voiceToggle}
+      {currentPlayer&&<AuctionDesk s={game}/>}
       {/* Animated SOLD Gavel Overlay */}
       {soldBanner && (
         <div className="animate-gavel-slam flex items-center justify-between rounded-2xl border-2 border-amber-400 bg-gradient-to-r from-amber-500/20 via-slate-900 to-emerald-500/20 p-4 shadow-2xl">
@@ -365,7 +392,7 @@ export const AuctionScreen: React.FC = () => {
                 ].filter((item) => { const player = game.players[item.id]; if (!player) return false; if (lotSetFilter !== 'ALL' && player.auctionSet !== lotSetFilter) return false; if (lotSearch && !player.name.toLowerCase().includes(lotSearch.toLowerCase())) return false; return true; })
                   .map((item, index) => { const player = game.players[item.id]; if (!player) return null; return <div key={`${item.status}_${item.id}_${index}`} className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
                     <div className="flex items-start justify-between gap-2"><button onClick={() => setSelectedPlayerId(player.id)} className="min-w-0 truncate text-left text-sm font-bold text-white">{index + 1}. {player.name}</button><span className="text-xs font-black text-emerald-300">OVR {getKnownRatings(game, player.id).displayOvr}</span></div>
-                    <div className="mt-1 text-xs text-slate-400">{player.auctionSet} · {formatRole(player.role)} · {player.isOverseas ? 'OS' : 'IND'} · Base ₹{player.basePriceCr.toFixed(2)}Cr</div>
+                    <div className="mt-1 text-xs text-slate-400">{player.hype!=null&&("Domestic "+player.hype+" · ")}{player.auctionSet} · {formatRole(player.role)} · {player.isOverseas ? 'OS' : 'IND'} · Base ₹{player.basePriceCr.toFixed(2)}Cr</div>
                     <div className="mt-2 flex items-center justify-between gap-2 text-xs">{item.status === 'CURRENT' ? <span className="rounded bg-amber-500 px-2 py-1 font-black text-slate-950">ON BLOCK</span> : item.status === 'UPCOMING' ? <button onClick={() => { skipToAuctionPlayer(player.id); setShowAllLots(false); }} className="tap rounded-lg bg-emerald-500/20 px-3 font-bold text-emerald-300">Skip to here</button> : <span className="font-bold text-sky-300">Sold · {game.teams[item.teamId]?.shortName} · ₹{item.priceCr.toFixed(2)}Cr</span>}</div>
                   </div>; })}
               </div>
@@ -463,8 +490,9 @@ export const AuctionScreen: React.FC = () => {
             </div>
             <div className="shrink-0 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-center"><div className="text-[10px] font-bold text-emerald-300">OVR</div><div className="text-2xl font-black text-emerald-300">{getKnownRatings(game, currentPlayer.id).displayOvr}</div></div>
           </div>
+          {currentPlayer.hype!=null&&<p>Domestic reputation {currentPlayer.hype}/100</p>}
           {(() => { const known = getKnownRatings(game, currentPlayer.id); return <div className="mt-3 flex gap-2 text-xs font-bold"><span className="rounded-lg bg-sky-500/10 px-3 py-2 text-sky-300">BAT {known.exact ? getBattingRating(currentPlayer) : `${known.batMin}-${known.batMax}`}</span><span className="rounded-lg bg-amber-500/10 px-3 py-2 text-amber-300">BOWL {known.exact ? getBowlingRating(currentPlayer) : `${known.bowlMin}-${known.bowlMax}`}</span><span className="ml-auto rounded-lg bg-slate-800 px-3 py-2 text-slate-200">Base ₹{currentPlayer.basePriceCr.toFixed(2)}Cr</span></div>; })()}
-          <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-800"><div className="h-full bg-amber-400 transition-all duration-300" style={{ width: `${Math.min(100, (auction.timerSeconds / 10) * 100)}%` }} /></div>
+          <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-800"><div className="h-full bg-amber-400 transition-all duration-300" style={{ width: `${Math.min(100, (auction.timerSeconds / (game.rules?.seconds??10)) * 100)}%` }} /></div>
           <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/80 p-3">
             <div className="text-xs text-slate-400">Current bid</div><div className="font-display text-3xl font-black tabular-nums text-amber-400">₹{auction.currentBidCr.toFixed(2)} Cr</div>
             <div className="mt-1 flex items-center gap-2 text-xs text-slate-400">Leading team: {highestTeam ? <><span className="rounded px-2 py-0.5 font-black text-white" style={{ backgroundColor: highestTeam.primaryColor }}>{highestTeam.shortName}</span><span className="truncate">{highestTeam.name}</span></> : <span className="text-slate-300">No bids yet</span>}</div>
@@ -479,7 +507,7 @@ export const AuctionScreen: React.FC = () => {
           <div className="mt-2 grid gap-1.5">{Object.values(game.teams).map((team) => <div key={team.id} className="flex items-center justify-between rounded-lg bg-slate-950 px-3 py-2 text-xs"><span className="flex items-center gap-2 font-bold text-white"><i className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: team.primaryColor }} />{team.shortName}</span><span className="tabular-nums text-slate-300">₹{team.finances.purseRemainingCr.toFixed(1)} Cr</span></div>)}</div>
         </details>
         <div className="fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-30 grid h-16 grid-cols-[1.25fr_0.6fr_0.7fr] gap-2 border-t border-slate-700 bg-[#0D1424]/95 px-3 py-2 backdrop-blur lg:hidden">
-          <button onClick={placeUserBid} disabled={auction.highestBidderTeamId === userTeam.id} className="tap active:scale-[0.98] flex items-center justify-center gap-2 rounded-xl bg-rose-600 text-base font-black tabular-nums text-white disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-rose-200"><Hand className="h-5 w-5" />Bid ₹{nextBid.toFixed(2)}</button>
+          <button onClick={placeUserBid} disabled={auction.highestBidderTeamId === userTeam.id || !currentPlayer || !canTeamBid(userTeam,currentPlayer,nextBid,game.players)} className="tap active:scale-[0.98] flex items-center justify-center gap-2 rounded-xl bg-rose-600 text-base font-black tabular-nums text-white disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-rose-200"><Hand className="h-5 w-5" />Bid ₹{nextBid.toFixed(2)}</button>
           <button onClick={passUserLot} className="tap active:scale-[0.98] rounded-xl border border-slate-700 bg-slate-800 text-sm font-bold text-slate-200 focus-visible:ring-2 focus-visible:ring-slate-300">Pass</button>
           <button onClick={resolveAuctionLot} aria-label="Skip this player and let the AI teams decide" className="tap active:scale-[0.98] flex items-center justify-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/15 text-sm font-bold text-amber-300 focus-visible:ring-2 focus-visible:ring-amber-200"><SkipForward className="h-4 w-4 shrink-0" />Skip</button>
         </div>
@@ -530,7 +558,7 @@ export const AuctionScreen: React.FC = () => {
             <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
               <div
                 className="h-full bg-amber-400 transition-all duration-300"
-                style={{ width: `${Math.min(100, (auction.timerSeconds / 10) * 100)}%` }}
+                style={{ width: `${Math.min(100, (auction.timerSeconds / (game.rules?.seconds??10)) * 100)}%` }}
               />
             </div>
 
@@ -595,7 +623,7 @@ export const AuctionScreen: React.FC = () => {
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <button
                 onClick={placeUserBid}
-                disabled={auction.highestBidderTeamId === userTeam.id}
+                disabled={auction.highestBidderTeamId === userTeam.id || !currentPlayer || !canTeamBid(userTeam,currentPlayer,nextBid,game.players)}
                 className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 text-sm font-bold tabular-nums text-white shadow-lg shadow-rose-950/40 transition hover:bg-rose-500 disabled:opacity-40"
               >
                 <Hand className="h-4 w-4 shrink-0" /> Bid ₹{nextBid.toFixed(2)} Cr
@@ -621,7 +649,7 @@ export const AuctionScreen: React.FC = () => {
             <div className="space-y-2 text-xs">
               {Object.values(game.teams).map((t) => {
                 const ov = t.squadIds.filter((id) => game.players[id]?.isOverseas).length;
-                const pursePct = Math.max(0, Math.min(100, (t.finances.purseRemainingCr / 120) * 100));
+                const pursePct = Math.max(0, Math.min(100, (t.finances.purseRemainingCr / t.finances.salaryCapCr) * 100));
                 return (
                   <div
                     key={t.id}

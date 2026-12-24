@@ -10,6 +10,7 @@
 //                           hazard on run attempts; fielders save runs / overthrow; umpire errors and DRS.
 //   5. FLAVOUR            — shot played, wagon-wheel direction, speed, commentary.
 
+import {favouredShot,signature,historyEdge,lengthBand} from './individuality'
 import {
   BallOutcomeType,
   BowlPhase,
@@ -40,17 +41,17 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
  */
 export const STAT_MODEL = {
   bowlRef: 80,      // effective bowler rating that is "league average" (only for players without stat profiles)
-  wicketBase: 0.064,
-  fourBase: 0.132,
-  sixBase: 0.055,
-  oneBase: 0.26,
+  wicketBase: 0.058,
+  fourBase: 0.120,
+  sixBase: 0.048,
+  oneBase: 0.289,
   twoBase: 0.062,
   // Phase multipliers: [powerplay, middle, death (>=5 wickets in hand), death (<5 in hand)]
-  phaseFour: [1.12, 0.86, 1.6, 1.35],
-  phaseSix: [1.0, 0.9, 2.5, 2.0],
-  phaseWk: [0.9, 0.88, 1.16],
+  phaseFour: [1.06, 0.83, 1.48, 1.26],
+  phaseSix: [0.98, 0.90, 2.25, 1.86],
+  phaseWk: [0.9, 0.89, 1.20],
   phaseOne: [0.98, 1.12, 0.96],
-  venuePow: 0.55,   // compresses the combined venue (batting-friendliness x boundary size) effect
+  venuePow: 0.75,   // compresses the combined venue (batting-friendliness x boundary size) effect
   wideBase: 0.046,
   lbwScale: 0.6,    // scales LBW in the dismissal mix (the rest becomes caught/bowled)
   chaseAggr: 0.025, // how strongly the required-rate gap drives chasing aggression
@@ -107,6 +108,11 @@ export function phaseOf(over: number, totalOvers: number): PhaseInfo {
 export type BowlerPlan = 'NORMAL' | 'YORKERS' | 'SHORT' | 'INTO_PADS' | 'WIDE_LINE';
 
 export interface BallEnv {
+  trend?:number
+  batCaptain?:number
+  reviewBias?:number
+  fieldBias?:number
+  executionBonus?:number
   over: number;
   totalOvers: number;
   legalBalls: number;
@@ -143,6 +149,10 @@ export interface BallEnv {
 }
 
 export interface DeliveryResult {
+  missed?:boolean
+  xRuns?:number
+  xWickets?:number
+  length?:number
   delivery: DeliveryType;
   speedKph: number;
   intent: Intent;
@@ -260,6 +270,10 @@ export function batterIntent(env: BallEnv): { aggr: number; risk: number; intent
   // Free hit: swing for the fences.
   if (env.freeHit) aggr *= 1.3;
 
+  const pattern=signature(env.striker)%5
+  const trait=[env.strikerBalls<10?.085:-.025,-.035,env.strikerDotStreak>=2?.105:-.015,env.strikerBalls<14?-.085:.025,ph.isDeath?.095:-.025][pattern]
+  aggr*=1+trait+(env.trend??0)*.003
+  risk*=1+trait*.45+(env.isPlayoff?clamp((67-env.striker.mental.bigMatch)*.003,-.085,.1):0)
   // Archetype.
   const arch = env.striker.archetype;
   if (arch === 'ANCHOR') aggr *= env.strikerBalls < 20 ? 0.93 : 1.0;
@@ -427,7 +441,7 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
   const moraleMod = (striker.morale - 50) * 0.05 - (bowler.morale - 50) * 0.05;
   const batFatigue = Math.max(0, striker.fatigue - 40) * 0.14 + Math.max(0, env.strikerBalls - 25) * 0.04 * (0.5 + cond.heatStress);
   const bowlFatigue = Math.max(0, bowler.fatigue - 40) * 0.16;
-  const ctxEdge = (formMod + moraleMod - batFatigue + bowlFatigue - tiredPts) / 20; // + helps the batter
+  const ctxEdge = (formMod + moraleMod - batFatigue + bowlFatigue - tiredPts) / 20 + historyEdge(striker,bowler,env.nonStriker)+(env.trend??0)*.004; // + helps the batter
 
   const sm = getStatMatchup(striker, isSpin);
   const bm = getStatBowlingMatchup(bowler, ph.key);
@@ -484,12 +498,15 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
 
   // ---- delivery layer (mean-preserving) ----------------------------------
   const mix = deliveryMix(bowler, isSpin, ph, cond, intent, env.bowlerPlan ?? 'NORMAL');
+  const signatureBall=(signature(bowler)>>>6)%4
+  const preference=(isSpin?['STOCK_SPIN','VARIATION','QUICKER','FLIGHTED']:['GOOD_LENGTH','SLOWER','SHORT','YORKER'])[signatureBall]
+  for(const choice of mix)if(choice.type===preference)choice.w*=1.65
   const wsum = mix.reduce((s, m) => s + m.w, 0);
   const mean: Fx = { wk: 0, four: 0, six: 0, one: 0, wide: 0, nb: 0 };
   const keys: (keyof Fx)[] = ['wk', 'four', 'six', 'one', 'wide', 'nb'];
   const probs: number[] = [];
   for (const m of mix) {
-    const e = clamp(execProb(bowler, m.type, cond, tiredPts) * tagMods.bowlExec, 0.3, 0.94);
+    const e = clamp(execProb(bowler, m.type, cond, tiredPts) * tagMods.bowlExec+(env.executionBonus??0), 0.3, 0.94);
     const fx = DELIVERY_FX[m.type];
     const pw = m.w / wsum;
     for (const k of keys) mean[k] += pw * (e * fx.ok[k] + (1 - e) * fx.miss[k]);
@@ -547,7 +564,7 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
   const three = 0.006;
   const two = clamp((STAT_MODEL.twoBase + (striker.batting.running - 65) * 0.001) * field.two * Math.pow(aggr, 0.3), 0.035, 0.12);
   const rotAdj = 1 / Math.max(0.5, Math.pow(aggr, 0.35)); // attacking batters rotate less, defending ones more
-  const one = clamp(STAT_MODEL.oneBase * batRot * tagMods.batRot * Math.pow(bowlDot, -0.75) * rotAdj * field.one * dm('one') * STAT_MODEL.phaseOne[ph.isPowerplay ? 0 : ph.isDeath ? 2 : 1], 0.18, 0.5);
+  const one = clamp((signature(striker)%5===1?1.07:0.984)*STAT_MODEL.oneBase * batRot * tagMods.batRot * Math.pow(bowlDot, -0.75) * rotAdj * field.one * dm('one') * STAT_MODEL.phaseOne[ph.isPowerplay ? 0 : ph.isDeath ? 2 : 1], 0.18, 0.5);
 
   const sum = wide + nb + bye + legBye + wicket + six + four + three + two + one;
   const dot = Math.max(0.1, 1 - sum);
@@ -714,7 +731,11 @@ export function simulateDelivery(env: BallEnv, rng: SeededRNG): DeliveryResult {
   let overthrows = 0;
 
   const base = (extra: Partial<DeliveryResult>): DeliveryResult => ({
-    delivery: p.delivery,
+    delivery:p.delivery,
+    missed:!p.executed,
+    length:lengthBand(p.delivery,p.executed),
+    xRuns:p.weights.reduce((v,w,i)=>v+w*[0,1,2,3,4,6,1,1,1,1,0][i],0)/p.weights.reduce((x,y)=>x+y,0),
+    xWickets:p.wicketChance/p.weights.reduce((x,y)=>x+y,0),
     speedKph,
     intent: p.intent,
     outcome,
@@ -783,7 +804,7 @@ export function simulateDelivery(env: BallEnv, rng: SeededRNG): DeliveryResult {
     if (reviewable) {
       if (rng.chance(0.07)) {
         // Umpire wrongly says not out. The fielding captain may review.
-        if (fieldLeft > 0 && rng.chance(0.65)) {
+        if (fieldLeft > 0 && rng.chance(clamp(.65+(env.captainLeadership-65)*.004+(env.fieldBias??0)-(fieldLeft===1&&!ph.isDeath?.15:0),.12,.97))) {
           drsReviewed = true;
           reviewBy = 'FIELD';
           if (rng.chance(0.8)) drsOverturned = true; // decision changed to OUT
@@ -796,7 +817,7 @@ export function simulateDelivery(env: BallEnv, rng: SeededRNG): DeliveryResult {
           outcome = 'DOT';
           dismissalType = undefined; caughtKind = undefined; fielder = undefined;
         }
-      } else if (batLeft > 0 && rng.chance(dismissalType === 'LBW' ? 0.3 : 0.22)) {
+      } else if (batLeft > 0 && rng.chance(clamp((dismissalType==='LBW'?.3:.22)+(env.reviewBias??0)+((env.batCaptain??65)-65)*.002-(batLeft===1&&!ph.isDeath?.12:0),.03,.85))) {
         drsReviewed = true;
         reviewBy = 'BAT';
         if (rng.chance(0.2)) {
@@ -859,6 +880,17 @@ export function simulateDelivery(env: BallEnv, rng: SeededRNG): DeliveryResult {
   if (!isWicket) {
     const shotOutcome = overthrows ? 'ONE' : outcome;
     shot = shotFor(shotOutcome, p.delivery, isSpin, rng);
+    // Turn a compatible scoring stroke into the batter's signature shot.
+    if(shotOutcome==='FOUR'||shotOutcome==='SIX'){
+      const fav=favouredShot(striker)
+      const short=p.delivery==='SHORT'
+      if(short&&(fav==='PULL'||(fav==='CUT'&&shotOutcome==='FOUR')))shot=fav
+      if(isSpin&&fav==='SWEEP'&&p.delivery!=='QUICKER')shot=fav
+      if(!short&&(p.delivery==='FULL'||p.delivery==='GOOD_LENGTH'||p.delivery==='FLIGHTED')){
+        if(fav==='DRIVE'||fav==='LOFTED_DRIVE')shot=shotOutcome==='SIX'?'LOFTED_DRIVE':fav
+        else if(fav==='FLICK')shot=fav
+      }
+    }
     if (outcome === 'ONE' || outcome === 'TWO' || outcome === 'THREE' || outcome === 'FOUR' || outcome === 'SIX') {
       const wg = wagon(shot, outcome, striker.battingHand, rng);
       wagonWheel = wg.w;
@@ -925,7 +957,8 @@ export function buildCommentary(c: CommentaryCtx, rng: SeededRNG): string {
   const ov = `${c.over}.${c.ballInOver}`;
   const b = last(bowler.name);
   const t = last(batter.name);
-  const dtxt = rng.pick(DEL_TXT[res.delivery]);
+  const intended=rng.pick(DEL_TXT[res.delivery])
+  const dtxt=res.missed&&res.delivery.includes('YORKER')?'missed yorker, a full toss':res.missed&&res.delivery==='SLOWER'?'slower ball telegraphed':intended;
   const spd = `${res.speedKph}km/h`;
   const head = `${ov} ${b} to ${t}, ${spd}`;
   const f = res.fielder ? last(res.fielder.name) : 'fielder';

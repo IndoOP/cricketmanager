@@ -74,6 +74,9 @@ export function chooseBowlerForOver(
       if (plan.middleBowlerIds.includes(p.id)) score += 15;
     }
 
+    const duel=striker.duels?.[p.id]
+    if(duel&&duel[0]>=8)score+=Math.max(-5,Math.min(5,(1.6*duel[0]-duel[1]+4*duel[2])/4))
+    if(!ph.isDeath && oversLeftForBowler <= (bowlingTeam.reserve?.[p.id]??0))score-=100
     if (bowlingTeam.tactics.saveBestDeathBowler && !ph.isDeath && p.bowling.deathSkill >= 78 && oversBowled >= 2) score -= 14;
     if (bowlingTeam.tactics.preferSpinVsLeftHanders && striker.battingHand === 'LHB' && p.bowlingStyle === 'OB') score += 10;
     if (b.balls >= 12 && b.runs / (b.balls / 6) > 11.5) score -= 10;
@@ -168,7 +171,7 @@ export function planImpact(
   players: Record<string, Player>
 ): ImpactPick | null {
   const xi = xiIds.map((id) => players[id]).filter(Boolean);
-  const subs = impactIds.map((id) => players[id]).filter((p): p is Player => Boolean(p) && !xiIds.includes(p.id));
+  const subs = impactIds.map((id) => players[id]).filter((p): p is Player => Boolean(p) && !p.absence && !p.injury && !xiIds.includes(p.id));
   if (subs.length === 0 || xi.length === 0) return null;
 
   const rate = role === 'BOWL' ? (p: Player): number => getBowlingRating(p) : (p: Player): number => getBattingRating(p);

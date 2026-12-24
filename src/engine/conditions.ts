@@ -176,6 +176,7 @@ export function liveConditions(c: MatchConditions, inningsNum: number, over: num
 // ---------------------------------------------------------------------------
 
 export interface GenerateConditionsOptions {
+  preparation?:'Neutral'|'Flat'|'Dry'|'Green'
   /** How many matches have already been played at this venue this season (strip wear carries over). */
   venueMatchesPlayed?: number;
   /** League games may be washed out; playoffs always get a result. */
@@ -198,6 +199,9 @@ export function generateConditions(venue: Venue, rng: SeededRNG, opts: GenerateC
     baseWear: clamp01(0.04 + 0.03 * Math.min(venueMatchesPlayed, 7) + j(0.02)),
   };
 
+  if(opts.preparation==='Green')pitch.grass=clamp01(pitch.grass+.23)
+  if(opts.preparation==='Dry'){pitch.dryness=clamp01(pitch.dryness+.23);pitch.wearRate=Math.min(1.6,pitch.wearRate+.18)}
+  if(opts.preparation==='Flat'){pitch.evenness=clamp01(pitch.evenness+.18);pitch.pace=clamp01(pitch.pace+.11)}
   const weather: WeatherConditions = {
     temperatureC: Math.round(24 + climate.heat * 16 + j(1.8)),
     humidity: clamp01(climate.humidity + j(0.08)),

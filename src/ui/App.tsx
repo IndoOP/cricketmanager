@@ -1,3 +1,4 @@
+import {InstallApp} from './components/InstallApp';
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
@@ -132,6 +133,7 @@ export default function App() {
   const [mobileSheet, setMobileSheet] = useState<'more' | 'overflow' | null>(null);
 
   // Sync theme / accessibility classes on <html>
+  useEffect(() => { window.scrollTo(0, 0); }, [activeTab]);
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('day-match', theme === 'light');
@@ -268,7 +270,7 @@ export default function App() {
             <div className="truncate font-display text-base font-extrabold uppercase tracking-wide text-white">
               {userTeam.name}
             </div>
-            <div className="text-xs font-semibold text-rose-400">Broadcast Night • S{game.clock.seasonNumber}</div>
+            <div className="text-xs font-semibold text-rose-400">IPL Manager • S{game.clock.seasonNumber}</div>
           </div>
         </div>
 
@@ -320,6 +322,7 @@ export default function App() {
         </nav>
 
         <div className="border-t border-slate-800/80 p-3 space-y-2 text-xs text-slate-400">
+          <InstallApp/>
           <button
             onClick={() => {
               setShowCmdPalette(true);
@@ -338,8 +341,9 @@ export default function App() {
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Broadcast Bar */}
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0D1424]/95 px-4 py-2.5 pt-safe backdrop-blur lg:hidden">
-          <div className="min-w-0 flex-1 truncate font-display text-lg font-extrabold text-white">{screenTitle}</div>
+        <header className="game-bar sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0D1424]/95 px-4 py-2.5 pt-safe backdrop-blur lg:hidden">
+          <ClubCrest shortName={userTeam.shortName} color={userTeam.primaryColor} size="sm" />
+          <div className="min-w-0 flex-1 truncate font-display text-lg font-extrabold text-white"><small>{userTeam.shortName} · S{game.clock.seasonNumber} · DAY {game.clock.day}</small>{screenTitle}</div>
           <div className="flex shrink-0 items-center gap-2">
             <button onClick={handleSmartContinue} disabled={Boolean(isSimmingDays || simProgress?.active)} className="tap active:scale-[0.98] rounded-lg bg-rose-600 px-3 text-xs font-bold text-white focus-visible:ring-2 focus-visible:ring-rose-300">{continueLabel}</button>
             <button aria-label="More actions" onClick={() => setMobileSheet('overflow')} className="tap active:scale-[0.98] inline-flex items-center justify-center rounded-lg border border-slate-700 text-slate-200 focus-visible:ring-2 focus-visible:ring-rose-300"><MoreHorizontal className="h-5 w-5" /></button>
@@ -467,13 +471,13 @@ export default function App() {
       </div>
 
       {/* Mobile Bottom Bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid h-[calc(56px+env(safe-area-inset-bottom))] grid-cols-5 border-t border-slate-800 bg-[#0D1424]/95 pb-safe backdrop-blur lg:hidden">
+      <nav aria-label="Game" className="game-dock fixed inset-x-0 bottom-0 z-40 grid h-[calc(56px+env(safe-area-inset-bottom))] grid-cols-5 border-t border-slate-800 bg-[#0D1424]/95 pb-safe backdrop-blur lg:hidden">
         {(
           [
             ['DASHBOARD', 'Home', LayoutDashboard],
             ['SQUAD', 'Squad', Users],
             ['MATCH_CENTER', 'Match', Tv],
-            ['AUCTION', 'Auction', Gavel],
+            game.auction.isActive ? ['AUCTION', 'Auction', Gavel] : ['INBOX', 'Inbox', Mail],
             ['DASHBOARD', 'More', MoreHorizontal],
           ] as [NavTab, string, React.ComponentType<{ className?: string }>][]
         ).map(([id, label, Icon]) => {
@@ -481,6 +485,7 @@ export default function App() {
           return (
             <button
               key={label}
+              aria-current={active ? "page" : undefined}
               onClick={() => label === 'More' ? setMobileSheet('more') : setActiveTab(id)}
               className={`tap active:scale-[0.98] flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold focus-visible:ring-2 focus-visible:ring-rose-300 ${
                 (label === 'More' ? mobileSheet === 'more' : active) ? 'text-rose-400' : 'text-slate-400'
@@ -488,6 +493,7 @@ export default function App() {
             >
               <Icon className="h-5 w-5" />
               <span>{label}</span>
+              {id==='INBOX'&&unreadCount>0&&<span className="dock-count">{unreadCount>99?'99+':unreadCount}</span>}
             </button>
           );
         })}
@@ -495,7 +501,7 @@ export default function App() {
 
       <BottomSheet open={mobileSheet === 'more'} onClose={() => setMobileSheet(null)} title="More screens">
         <div className="grid grid-cols-2 gap-2">
-          {((game?.offSeason ? ['OFFSEASON', 'TACTICS', 'TRAINING', 'SCOUTING', 'STATS', 'FIXTURES', 'FINANCES', 'CLUB', 'INBOX'] : ['TACTICS', 'TRAINING', 'SCOUTING', 'STATS', 'FIXTURES', 'FINANCES', 'CLUB', 'INBOX']) as NavTab[]).map((id) => {
+          {((game?.offSeason ? ['OFFSEASON', 'TACTICS', 'TRAINING', 'SCOUTING', 'STATS', 'FIXTURES', 'FINANCES', 'CLUB', game.auction.isActive?'INBOX':'AUCTION'] : ['TACTICS', 'TRAINING', 'SCOUTING', 'STATS', 'FIXTURES', 'FINANCES', 'CLUB', game.auction.isActive?'INBOX':'AUCTION']) as NavTab[]).map((id) => {
             const item = FLAT_NAV.find((entry) => entry.id === id)!;
             const Icon = item.icon;
             return <button key={id} onClick={() => { setActiveTab(id); setMobileSheet(null); }} className="tap active:scale-[0.98] flex items-center gap-2 rounded-xl bg-slate-800/70 px-3 py-2 text-left text-xs font-semibold text-slate-100 focus-visible:ring-2 focus-visible:ring-rose-300"><Icon className="h-4 w-4 shrink-0 text-rose-400" /><span className="truncate">{item.label}</span></button>;
@@ -503,6 +509,7 @@ export default function App() {
         </div>
       </BottomSheet>
       <BottomSheet open={mobileSheet === 'overflow'} onClose={() => setMobileSheet(null)} title="Actions">
+        <InstallApp/>
         <div className="grid gap-2">
           <button onClick={() => { handleAnimatedSimToMatch(); setMobileSheet(null); }} disabled={Boolean(isSimmingDays || simProgress?.active)} className="tap flex items-center gap-2 rounded-xl bg-slate-800 px-3 text-left text-sm font-semibold text-amber-300 disabled:opacity-50"><FastForward className="h-4 w-4" /> Sim to Match</button>
           <button onClick={() => { saveCurrentGame(); setMobileSheet(null); }} className="tap rounded-xl bg-slate-800 px-3 text-left text-sm text-white">Save</button>

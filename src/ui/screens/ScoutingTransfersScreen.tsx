@@ -1,3 +1,4 @@
+import {Recruitment} from '../components/ManagerPanels'
 import React, { useState } from 'react';
 import { Search, Bookmark, ArrowLeftRight, UserPlus, Radar, ArrowUpCircle, Mail, X, CheckCircle2 } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
@@ -33,6 +34,7 @@ export const ScoutingTransfersScreen: React.FC = () => {
 
   return (
     <div className="space-y-5 animate-slide-up">
+      <Recruitment s={game}/>
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
         <button
           onClick={() => setSubTab('SCOUTING')}
