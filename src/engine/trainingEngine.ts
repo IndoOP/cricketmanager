@@ -766,9 +766,11 @@ export function processOffSeasonProgression(state: GameState, rng: SeededRNG): s
   const retiredNames: string[] = [];
   for (const p of Object.values(state.players)) {
     if (p.isRetired) continue;
-    p.age += 1;
+
     p.fatigue = 0;
     p.seasonOvrGained = 0;
+    if (state.careerMode === 'LEGACY') continue;
+    p.age += 1;
 
     // Off-season decline (age >= 33)
     if (p.age >= 33) {

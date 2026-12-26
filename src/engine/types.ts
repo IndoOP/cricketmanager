@@ -950,6 +950,7 @@ export interface AuctionBid {
 }
 
 export interface AuctionState {
+  planning?: boolean;
   marqueeIds?:string[]
   isActive: boolean;
   type: 'MEGA' | 'MINI';
@@ -1136,6 +1137,7 @@ export interface GameClock {
 export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
 
 export interface GameState {
+  careerMode?: 'CLASSIC' | 'LEGACY' | 'TIMELINE';
   marketHistory?: {year:number; type:string; sales:[string,string,number,number][]; power:[string,number][]}[]
 
   rules?:{seconds:number;marquee:number}

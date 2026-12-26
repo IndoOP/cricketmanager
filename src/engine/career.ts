@@ -42,7 +42,7 @@ export function evolve(s: GameState, p: Player, t: Team) {
     (p.form - 55) / 18 +
     (mentor?.age >= 30 && mentor.contract.teamId === t.id ? 0.7 : 0);
   const surge = p.age >= 26 && p.age <= 30 && (signature(p) + s.clock.seasonNumber) % 12 === 0;
-  const decline = p.age >= 28 && (signature(p) + s.clock.seasonNumber) % 24 === 3;
+  const decline = s.careerMode !== 'LEGACY' && p.age >= 28 && (signature(p) + s.clock.seasonNumber) % 24 === 3;
   const breakout = p.age <= 25 && (stats.runs >= 300 || stats.wickets >= 14);
   const delta = decline
     ? -4

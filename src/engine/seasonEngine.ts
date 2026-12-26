@@ -1,3 +1,4 @@
+import { applyTimeline, addLegends } from '../data/careerModes';
 import {academy,evolve,gateIncome,settle,weekly} from './career'
 import {logMatch} from './individuality'
 import {calendar,domestic,aftermath,derby} from './club'
@@ -131,19 +132,23 @@ export function createNewGame(options: {
   difficulty?: DifficultyLevel;
   seed?: number;
   startAtLeague?: boolean;
+  careerMode?: GameState['careerMode'];
 }): GameState {
   const seed = options.seed ?? Math.floor(Math.random() * 1_000_000_000);
   const rng = new SeededRNG(seed);
   const { teams, players, venues, domesticPoolIds } = createInitialDatabase(rng, options.userTeamId);
 
-  const startDay = options.startAtLeague ? SEASON_SCHEDULE.PRE_SEASON_END : 1;
+  const careerMode = options.careerMode ?? 'CLASSIC';
+  const timeline = careerMode === 'TIMELINE';
+  const startDay = timeline ? SEASON_SCHEDULE.LEAGUE_START : options.startAtLeague ? SEASON_SCHEDULE.PRE_SEASON_END : 1;
   const fixtures = generateLeagueFixtures(teams, rng);
   const standings = createInitialStandings(teams);
 
   const state: GameState = {
     version: 3,
+    careerMode,
     saveId: `save_${Date.now()}`,
-    saveName: `${teams[options.userTeamId].shortName} Career`,
+    saveName: `${teams[options.userTeamId].shortName} ${timeline ? 'Real Timeline 2027' : careerMode === 'LEGACY' ? 'Legacy' : 'Career'}`,
     seed,
     rngState: rng.getState(),
     difficulty: options.difficulty ?? 'NORMAL',
@@ -151,7 +156,7 @@ export function createNewGame(options: {
     clock: {
       day: startDay,
       seasonNumber: 1,
-      year: 2026,
+      year: careerMode === 'CLASSIC' ? 2026 : 2027,
       phase: getPhaseForDay(startDay),
     },
     teams,
@@ -202,15 +207,18 @@ export function createNewGame(options: {
       mostSeasonWickets: null,
     },
     achievements: [],
-    tradeWindowOpen: true,
+    tradeWindowOpen: !timeline,
     aiTradeOffersSeason: 0,
   };
 
-  if (!options.startAtLeague) {
+  if (careerMode === 'LEGACY') addLegends(state, rng);
+  if (timeline) {
+    applyTimeline(state, rng);
+  } else if (!options.startAtLeague) {
     prepareRetentionPhase(state, 'MEGA');
   }
 
-  if (options.startAtLeague) {
+  if (!timeline && options.startAtLeague) {
     prepareRetentionPhase(state, 'MINI');
     fastForwardAuction(state, rng);
   }

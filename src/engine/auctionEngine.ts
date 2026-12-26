@@ -39,7 +39,7 @@ export function canTeamBid(team: Team, player: Player, nextBidCr: number, player
   }
   const slotsLeftToMin = Math.max(0, MIN_SQUAD_SIZE - team.squadIds.length - 1);
   const reserveNeeded = slotsLeftToMin * 0.3;
-  return team.finances.purseRemainingCr - nextBidCr >= reserveNeeded;
+  return team.finances.purseRemainingCr - nextBidCr + 1e-8 >= reserveNeeded;
 }
 
 export function buildAiAuctionTargetPlans(state: GameState, includeUser = false): Record<string, string[]> {
@@ -92,7 +92,8 @@ export function buildAiAuctionTargetPlans(state: GameState, includeUser = false)
       }
       targets.push(item.id);
     }
-    plans[team.id] = targets;
+    const planned = Object.keys(team.bidLimits ?? {}).filter(id => state.auction.playerQueue.includes(id));
+    plans[team.id] = planned.length ? planned : targets;
   }
 
   return plans;
@@ -601,11 +602,17 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
     orderedQueue.push(...inSet.map((p) => p.id));
   }
 
+  const queueLimit = state.careerMode === 'LEGACY' ? orderedQueue.length : 500;
   if(state.rules&&state.rules.marquee>0){
     const priority=[...pool].sort((a,b)=>getPlayerOverall(b)-getPlayerOverall(a)).slice(0,state.rules.marquee).map(p=>p.id)
     auction.marqueeIds=priority
-    auction.playerQueue=[...priority,...orderedQueue.filter(id=>!priority.includes(id))].slice(0,500)
-  }else auction.playerQueue = orderedQueue.slice(0, 500);
+    auction.playerQueue=[...priority,...orderedQueue.filter(id=>!priority.includes(id))].slice(0,queueLimit)
+  }else auction.playerQueue = orderedQueue.slice(0, queueLimit);
+  // Retention previews may have included players another club has kept.
+  const limits = state.teams[state.userTeamId].bidLimits;
+  if (limits) for (const id of Object.keys(limits)) {
+    if (!auction.playerQueue.includes(id)) delete limits[id];
+  }
   auction.poolStats = computePoolStats(auction.playerQueue.map((id) => state.players[id]).filter(Boolean));
   refreshMarket(state);
   auction.teamTargets = buildAiAuctionTargetPlans(state);
@@ -662,7 +669,7 @@ export function advanceToNextAuctionPlayer(state: GameState): void {
 
 export function placeAuctionBid(state: GameState, teamId: string): boolean {
   const auction = state.auction;
-  if (!auction.currentPlayerId || !auction.isActive) return false;
+  if (auction.planning || !auction.currentPlayerId || !auction.isActive) return false;
   const player = state.players[auction.currentPlayerId];
   const team = state.teams[teamId];
   if (!player || !team) return false;
@@ -686,13 +693,32 @@ export function placeAuctionBid(state: GameState, teamId: string): boolean {
   return true;
 }
 
+// On other lots, leave room for planned purchases plus minimum squad fillers.
+function preservesPlan(s: GameState, team: Team, player: Player, price: number) {
+  const limits = team.bidLimits;
+  if (!team.isUserControlled || !limits || limits[player.id] != null) return true;
+  let slots = MAX_SQUAD_SIZE - team.squadIds.length - 1;
+  let overseas = MAX_OVERSEAS - team.squadIds.filter(id => s.players[id].isOverseas).length - Number(player.isOverseas);
+  let reserve = 0;
+  let count = 0;
+  for (const [id, cap] of Object.entries(limits)) {
+    const target = s.players[id];
+    if (!target || cap < target.basePriceCr || target.contract.teamId || !s.auction.playerQueue.includes(id)) continue;
+    if (--slots < 0 || (target.isOverseas && --overseas < 0)) return false;
+    reserve += cap;
+    count++;
+  }
+  reserve += Math.max(0, MIN_SQUAD_SIZE - team.squadIds.length - 1 - count) * FILLER_COST_CR;
+  return price + reserve <= team.finances.purseRemainingCr + 1e-8;
+}
+
 export function stepAiAuctionTick(
   state: GameState,
   rng: SeededRNG,
   autoBidUser = false
 ): 'BID' | 'SOLD' | 'UNSOLD' | 'WAITING' {
   const auction = state.auction;
-  if (!auction.currentPlayerId || !auction.isActive || auction.awaitingRtmTeamId) return 'WAITING';
+  if (auction.planning || !auction.currentPlayerId || !auction.isActive || auction.awaitingRtmTeamId) return 'WAITING';
   const player = state.players[auction.currentPlayerId];
   if (!player) return 'WAITING';
 
@@ -705,10 +731,11 @@ export function stepAiAuctionTick(
   const aiTeams = Object.values(state.teams).filter(
     (t) =>
       (autoBidUser || t.id !== state.userTeamId) &&
-      t.squadIds.length < MAX_SQUAD_SIZE - 1 &&
+      (t.squadIds.length < MAX_SQUAD_SIZE - 1 || (t.isUserControlled && t.bidLimits?.[player.id] != null)) &&
       t.id !== auction.highestBidderTeamId &&
       !auction.passedTeamIds.includes(t.id) &&
-      canTeamBid(t, player, nextAmount, state.players)
+      canTeamBid(t, player, nextAmount, state.players) &&
+      preservesPlan(state, t, player, nextAmount)
   );
 
   // Each team's valuation is fixed for the lot; a long bidding war adds a little heat (never more than +10%).
@@ -718,7 +745,7 @@ export function stepAiAuctionTick(
   const interested: { team: Team; weight: number }[] = [];
   for (const t of aiTeams) {
     const premium=t.aiStrategy==='BUY_STARS'?1.45:t.aiStrategy==='VALUE_HUNTER'?.45:t.aiStrategy==='YOUTH_FOCUS'&&player.age<=23?1.35:1
-    const ceiling = (values[t.id] ?? 0) * (1 + heat*premium);
+    const ceiling = t.bidLimits?.[player.id] ?? ((values[t.id] ?? 0) * (1 + heat*premium));
     if (nextAmount <= ceiling) {
       // Teams with the most headroom are the most eager to raise the paddle.
       interested.push({ team: t, weight: Math.max(0.05, (ceiling - nextAmount) / Math.max(0.2, nextAmount) + 0.08) });
@@ -873,10 +900,10 @@ export function resolveCurrentAuctionLot(
 
     if (rtmEligible && prevId && prevTeam) {
       const prevVal =
-        auction.lotValues?.[prevId] ??
+        prevTeam.bidLimits?.[pid] ?? auction.lotValues?.[prevId] ??
         evaluatePlayerAuctionValue(prevTeam, player, state.players, undefined, auction, state.difficulty);
       const winnerVal =
-        auction.lotValues?.[winnerId] ??
+        winnerTeam.bidLimits?.[pid] ?? auction.lotValues?.[winnerId] ??
         evaluatePlayerAuctionValue(winnerTeam, player, state.players, undefined, auction, state.difficulty);
 
       if (allowPauseForUserRtm && (prevTeam.isUserControlled || winnerTeam.isUserControlled)) {
@@ -898,9 +925,10 @@ export function resolveCurrentAuctionLot(
       }
 
       // Automated RTM resolution (AI vs AI or fast-forward)
-      if (auction.currentBidCr <= prevVal) {
-        const raised = computeAiFinalRaise(winnerTeam, player, auction.currentBidCr, winnerVal, state.players);
-        if (raised <= 1.1 * prevVal && canTeamBid(prevTeam, player, raised, state.players)) {
+      if (auction.currentBidCr <= prevVal && preservesPlan(state, prevTeam, player, auction.currentBidCr)) {
+        const offer = computeAiFinalRaise(winnerTeam, player, auction.currentBidCr, winnerVal, state.players);
+        const raised = preservesPlan(state, winnerTeam, player, offer) ? offer : auction.currentBidCr;
+        if (raised <= 1.1 * prevVal && preservesPlan(state, prevTeam, player, raised) && canTeamBid(prevTeam, player, raised, state.players)) {
           auction.rtmRemainingByTeam[prevId] = Math.max(0, (auction.rtmRemainingByTeam[prevId] ?? 1) - 1);
           return finalizeLotSale(state, pid, prevId, raised, true);
         }
@@ -928,7 +956,7 @@ export function respondUserRtmInvoke(state: GameState, invoke: boolean): 'SOLD' 
   const winnerTeam = state.teams[winnerId];
   if (!player || !prevTeam || !winnerTeam) return 'SOLD';
 
-  if (!invoke) {
+  if (!invoke || !canTeamBid(prevTeam, player, auction.currentBidCr, state.players)) {
     return finalizeLotSale(state, pid, winnerId, auction.currentBidCr, false);
   }
 
@@ -996,6 +1024,7 @@ export function respondUserRtmMatch(state: GameState, match: boolean): 'SOLD' {
 
 export function fastForwardAuction(state: GameState, rng: SeededRNG): void {
   let safety = 0;
+  state.auction.planning = false;
   let userPlanBuilt = false;
   while (state.auction.isActive && state.auction.phase !== 'COMPLETED' && safety < 120000) {
     safety++;
@@ -1017,11 +1046,12 @@ export function fastForwardAuction(state: GameState, rng: SeededRNG): void {
       resolveCurrentAuctionLot(state, false);
     }
   }
-  completeAuction(state);
+  if (state.auction.isActive) completeAuction(state);
 }
 
 export function completeAuction(state: GameState): void {
   state.auction.isActive = false;
+  state.auction.planning = false;
   state.auction.phase = 'COMPLETED';
   state.auction.currentPlayerId = null;
 
@@ -1041,7 +1071,7 @@ export function completeAuction(state: GameState): void {
         (p) =>
           p.contract.teamId === null &&
           (!p.isOverseas || overseasCount < MAX_OVERSEAS) &&
-          team.finances.purseRemainingCr >= p.basePriceCr &&
+          canTeamBid(team, p, p.basePriceCr, state.players) &&
           (!needWk || p.role === 'WICKETKEEPER') &&
           (!needBowler || isBowlerOption(p))
       );
@@ -1050,7 +1080,7 @@ export function completeAuction(state: GameState): void {
           (p) =>
             p.contract.teamId === null &&
             (!p.isOverseas || overseasCount < MAX_OVERSEAS) &&
-            team.finances.purseRemainingCr >= p.basePriceCr
+            canTeamBid(team, p, p.basePriceCr, state.players)
         );
       }
       if (candidateIdx === -1) break;
@@ -1072,7 +1102,7 @@ export function completeAuction(state: GameState): void {
           p.contract.teamId === null &&
           isBowlerOption(p) &&
           (!p.isOverseas || overseasCount < MAX_OVERSEAS) &&
-          team.finances.purseRemainingCr >= p.basePriceCr
+          canTeamBid(team, p, p.basePriceCr, state.players)
       );
       if (candidateIdx === -1) break;
       const p = freePlayers.splice(candidateIdx, 1)[0];
