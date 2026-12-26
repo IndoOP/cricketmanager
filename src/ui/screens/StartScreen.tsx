@@ -1,3 +1,4 @@
+import { legacyNames } from '../../data/careerModes';
 import { InstallApp } from '../components/InstallApp';
 import React, { useEffect, useState } from 'react';
 import { Trophy, Play, FolderOpen, Trash2, Upload, KeyRound, Info, X, Lock, Sparkles } from 'lucide-react';
@@ -17,7 +18,7 @@ export const StartScreen: React.FC = () => {
   const { startNewGame, loadGameState } = useGameStore();
   const [selectedTeamId, setSelectedTeamId] = useState<string>(teamsRaw[0].id);
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('NORMAL');
-  const [startAtLeague, setStartAtLeague] = useState<boolean>(false);
+  const [start, setStart] = useState<'AUCTION' | 'SKIP' | 'LEGACY' | 'TIMELINE'>('AUCTION');
   const [saves, setSaves] = useState<SaveSlot[]>([]);
   const [codeInput, setCodeInput] = useState('');
   const [showDbEditor, setShowDbEditor] = useState(false);
@@ -150,33 +151,36 @@ export const StartScreen: React.FC = () => {
               </div>
 
               <div className="mb-5">
-                <label className="mb-1.5 block text-xs font-semibold text-slate-400">Starting Point</label>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-400">Career mode</label>
                 <div className="grid grid-cols-2 gap-2">
-                  <button
-                    aria-pressed={!startAtLeague} onClick={() => setStartAtLeague(false)}
-                    className={`rounded-lg border px-2 py-2 text-xs font-semibold ${
-                      !startAtLeague
+                  {([['AUCTION','Retention & Auction'], ['SKIP','Skip to League'],
+                    ['LEGACY','Legacy'], ['TIMELINE','Real Timeline · 2027']] as const).map(([id,label]) => (
+                    <button key={id} aria-pressed={start === id} onClick={() => setStart(id)}
+                      className={'rounded-lg border px-2 py-2 text-xs font-semibold ' + (start === id
                         ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
-                        : 'border-slate-700 bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    Retention & Auction
-                  </button>
-                  <button
-                    aria-pressed={startAtLeague} onClick={() => setStartAtLeague(true)}
-                    className={`rounded-lg border px-2 py-2 text-xs font-semibold ${
-                      startAtLeague
-                        ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
-                        : 'border-slate-700 bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    Skip to League
-                  </button>
+                        : 'border-slate-700 bg-slate-800 text-slate-400 hover:border-slate-500')}>
+                      {label}
+                    </button>
+                  ))}
                 </div>
+                <p className="mt-2 text-xs leading-5 text-slate-400">{{
+                  AUCTION:'Choose your retentions and build a squad at the mega auction.',
+                  SKIP:'Simulate the mini auction and take over before the league begins.',
+                  LEGACY:'Bid for prime Raina, Russell, McCullum and more alongside current players. Nobody ages or retires.',
+                  TIMELINE:'Start on opening day with the 2027 post-auction squads and remaining purses. Players age normally.'
+                }[start]}</p>
+                {start === 'LEGACY' && (
+                  <details className="mt-2 text-xs text-slate-300">
+                    <summary className="cursor-pointer font-semibold text-emerald-300">View all {legacyNames.length} legends</summary>
+                    <ul className="mt-2 grid max-h-44 grid-cols-2 gap-2 overflow-y-auto rounded-lg bg-slate-950/50 p-3">
+                      {legacyNames.map(name => <li key={name}>{name}</li>)}
+                    </ul>
+                  </details>
+                )}
               </div>
 
               <button
-                onClick={() => startNewGame(selectedTeamId, difficulty, startAtLeague)}
+                onClick={() => startNewGame(selectedTeamId, difficulty, start === 'SKIP', start === 'LEGACY' || start === 'TIMELINE' ? start : 'CLASSIC')}
                 className="start-career"
               >
                 <Play size={17} fill="currentColor" /> Start Career

@@ -1,3 +1,4 @@
+import { AuctionPlanner, PlanResults } from '../components/AuctionPlanner';
 import {AuctionDesk,MarketHistory} from '../components/AuctionDesk'
 import {canTeamBid} from '../../engine/auctionEngine'
 import {ClubPanel} from '../components/ClubPanel'
@@ -13,7 +14,7 @@ import { getRetentionProblems } from '../../engine/auctionEngine';
 
 export const AuctionScreen: React.FC = () => {
   const {
-    game,
+    game, simProgress,
     toggleRetention,
     confirmRetentions,
     placeUserBid,
@@ -78,20 +79,24 @@ export const AuctionScreen: React.FC = () => {
   }, [auction?.soldLog.length, auction?.type]);
 
   useEffect(() => {
-    if (!auction?.isActive || auction.phase === 'RETENTION' || auction.phase === 'COMPLETED') return;
+    if (simProgress?.active || auction?.planning || !auction?.isActive || auction.phase === 'RETENTION' || auction.phase === 'COMPLETED') return;
     const t = setInterval(() => {
       tickAiAuction();
     }, voice?1200:900);
     return () => clearInterval(t);
-  }, [auction?.isActive, auction?.phase, tickAiAuction,voice]);
+  }, [simProgress?.active, auction?.planning, auction?.isActive, auction?.phase, tickAiAuction,voice]);
 
   if (!game || !auction) return null;
 
   const userTeam = game.teams[game.userTeamId];
 
+  if (simProgress?.active) return <div role="status" className="p-6 text-emerald-300">{simProgress.label}</div>;
+  if (auction.planning && auction.isActive) return <AuctionPlanner s={game}/>;
+
   if (auction.phase === 'COMPLETED' || !auction.isActive) {
     return (
       <div className="space-y-4 animate-slide-up">
+        <PlanResults s={game}/>
         <MarketHistory s={game}/>
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-lg font-black text-white">Auction Completed</h2>
@@ -207,7 +212,7 @@ export const AuctionScreen: React.FC = () => {
             disabled={retentionProblems.length > 0}
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400 disabled:opacity-40"
           >
-            <Check className="h-4 w-4" /> Confirm Retentions & Enter Auction ({retainedIds.length}/{maxRetain})
+            <Check className="h-4 w-4" /> Confirm Retentions & Plan Auction ({retainedIds.length}/{maxRetain})
           </button>
         </div>
 
@@ -267,7 +272,7 @@ export const AuctionScreen: React.FC = () => {
             <div className="rounded-lg bg-slate-950 px-1 py-1 text-slate-400">Projected <b className="block text-emerald-300">₹{projectedPurseCr.toFixed(1)}Cr</b></div>
           </div>
           {retentionProblems.length > 0 && <div className="mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">{retentionProblems.map((p) => p.message).join(' ')}</div>}
-          <button onClick={confirmRetentions} disabled={retentionProblems.length > 0} className="tap active:scale-[0.98] w-full rounded-xl bg-emerald-500 text-sm font-black text-slate-950 focus-visible:ring-2 focus-visible:ring-emerald-200 disabled:opacity-40"><Check className="mr-1 inline h-4 w-4" />Confirm retentions ({retainedIds.length}/{maxRetain})</button>
+          <button onClick={confirmRetentions} disabled={retentionProblems.length > 0} className="tap active:scale-[0.98] w-full rounded-xl bg-emerald-500 text-sm font-black text-slate-950 focus-visible:ring-2 focus-visible:ring-emerald-200 disabled:opacity-40"><Check className="mr-1 inline h-4 w-4" />Confirm & plan auction ({retainedIds.length}/{maxRetain})</button>
         </div>
       </div>
     );

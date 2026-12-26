@@ -92,7 +92,7 @@ interface GameStore {
   setToast: (msg: string | null) => void;
   toggleTheme: () => void;
 
-  startNewGame: (teamId: string, difficulty: DifficultyLevel, startAtLeague: boolean) => void;
+  startNewGame: (teamId: string, difficulty: DifficultyLevel, startAtLeague: boolean, careerMode?: GameState['careerMode']) => void;
   loadGameState: (state: GameState) => void;
   saveCurrentGame: () => Promise<void>;
 
@@ -227,11 +227,11 @@ export const useGameStore = create<GameStore>()(
       return { theme: next };
     }),
 
-  startNewGame: (teamId, difficulty, startAtLeague) => {
-    const state = createNewGame({ userTeamId: teamId, difficulty, startAtLeague });
+  startNewGame: (teamId, difficulty, startAtLeague, careerMode) => {
+    const state = createNewGame({ userTeamId: teamId, difficulty, startAtLeague, careerMode });
     set({
       game: state,
-      activeTab: startAtLeague ? 'DASHBOARD' : 'AUCTION',
+      activeTab: startAtLeague || careerMode === 'TIMELINE' ? 'DASHBOARD' : 'AUCTION',
       selectedPlayerId: null,
       activeMatchFixtureId: null,
       lastMatchResult: null,
@@ -713,6 +713,7 @@ export const useGameStore = create<GameStore>()(
     mutateGame(get, set, (draft) => {
       const rng = new SeededRNG(draft.rngState);
       finalizeRetentionsAndStartAuction(draft, rng);
+      draft.auction.planning = true;
       draft.rngState = rng.getState();
     });
   },

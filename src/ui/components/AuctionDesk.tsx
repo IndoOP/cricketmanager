@@ -79,7 +79,7 @@ function Limit({ s, p }: { s: GameState; p: Player }) {
         onChange={(e) => set(e.target.value)}
       />
       <button
-        disabled={!Number.isFinite(+fee) || +fee < p.basePriceCr || +fee > team.finances.salaryCapCr}
+        disabled={(s.auction.currentPlayerId === p.id && s.auction.highestBidderTeamId === team.id && +fee < s.auction.currentBidCr) || !Number.isFinite(+fee) || +fee < p.basePriceCr || +fee > team.finances.salaryCapCr}
         onClick={() =>
           manage((g, t) => {
             (t.bidLimits ??= {})[p.id] = Number((+fee).toFixed(2));
@@ -157,6 +157,7 @@ export function AuctionDesk({ s }: { s: GameState }) {
           Assistant · {extra ? 'Fills a gap' : 'Depth option'} ·{' '}
           {max < p.basePriceCr || max < a.currentBidCr ? 'Pass' : 'Stop at ₹' + max.toFixed(2) + ' Cr'}
         </p>
+        {t.bidLimits?.[p.id] != null && <p className="text-emerald-300">Target · Hard cap ₹{t.bidLimits[p.id].toFixed(2)} Cr</p>}
         <details>
           <summary>Bid limit and squad needs</summary>
           <p>{reader || 'All roles covered'}</p>
@@ -179,9 +180,9 @@ export function AuctionDesk({ s }: { s: GameState }) {
     <section className="ops">
       <h2>
         <ClipboardList />
-        Auction planning <em>{a.type}</em>
+        Auction preview <em>{a.type}</em>
       </h2>
-      <p>Set spending limits, preview the market and adjust league rules before confirming retentions.</p>
+      <p>Confirm retentions to see the final player pool, staff advice and target planner.</p>
       <details>
         <summary>League rules and mock draft</summary>
         <div className="ops-split">
