@@ -121,17 +121,6 @@ export function calendar(s: GameState) {
       p.absence = p.series && day >= p.series[0] && day <= p.series[1] ? 'International series' : undefined;
       p.load = p.load?.filter((x) => day - x.day < 5);
     }
-    for (const p of a) {
-      if (p.injury || p.absence || !p.load?.length) continue;
-      const rest = a.filter((x) => x !== p && !x.absence && !x.injury);
-      if (
-        p.load.reduce((v, x) => v + x.balls, 0) >= 42 &&
-        rest.filter(isBowlerOption).length >= 5 &&
-        rest.filter((x) => !x.isOverseas).length >= 8 &&
-        rest.length >= 12
-      )
-        p.absence = 'Bowling rest';
-    }
   }
 }
 export function derby(a: string, b: string) {

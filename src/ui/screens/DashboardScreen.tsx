@@ -1,3 +1,4 @@
+import { shouldRecommendRest } from '../../engine/trainingEngine';
 import {ClubPanel} from '../components/ClubPanel'
 import React from 'react';
 import {
@@ -45,7 +46,7 @@ export const DashboardScreen: React.FC = () => {
 
   const squadPlayers = team.squadIds.map((id) => game.players[id]).filter(Boolean);
   const injuredPlayers = squadPlayers.filter((p) => p.injury);
-  const tiredPlayers = squadPlayers.filter((p) => !p.injury && p.fatigue >= 65);
+  const atRisk = squadPlayers.filter(shouldRecommendRest);
   const fitCount = squadPlayers.length - injuredPlayers.length;
   const avgFatigue =
     squadPlayers.length > 0
@@ -92,11 +93,11 @@ export const DashboardScreen: React.FC = () => {
       onClick: () => setActiveTab('INBOX'),
     });
   }
-  if (tiredPlayers.length > 0) {
+  if (atRisk.length > 0) {
     attentionQueue.push({
       id: 'att_fat',
-      title: `${tiredPlayers.length} Fatigued Player(s)`,
-      detail: 'Consider rotating or assigning Rest in Training & Medical.',
+      title: 'Fitness coach · Elevated injury risk',
+      detail: atRisk.map(p => p.name).join(', ') + ' — consider rest. Selection is yours.',
       tone: 'amber',
       actionLabel: 'Training',
       onClick: () => setActiveTab('TRAINING'),
@@ -140,7 +141,7 @@ export const DashboardScreen: React.FC = () => {
           <div className="mb-3 flex justify-between text-xs text-slate-300"><span>Fit <b className="text-emerald-300">{fitCount}/{squadPlayers.length}</b></span><span>Injured <b className="text-amber-300">{injuredPlayers.length}</b></span></div>
           <ProgressBar value={fitCount} max={Math.max(1, squadPlayers.length)} tone="emerald" />
           {injuredPlayers.length > 0 && <div className="mt-3 space-y-1">{injuredPlayers.slice(0, 4).map((player) => <button key={player.id} onClick={() => setSelectedPlayerId(player.id)} className="tap flex w-full items-center justify-between rounded-lg bg-slate-950/60 px-3 text-left text-xs text-white"><span>{player.name}</span><span className="text-amber-300">{player.injury?.daysRemaining}d</span></button>)}</div>}
-          {attentionQueue.length > 0 && <div className="mt-3 space-y-2">{attentionQueue.map((item) => <div key={item.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 text-xs"><div className="min-w-0"><div className="font-bold text-white">{item.title}</div><div className="truncate text-slate-400">{item.detail}</div></div><button onClick={item.onClick} className="tap shrink-0 rounded-lg bg-rose-600 px-2 font-bold text-white">{item.actionLabel}</button></div>)}</div>}
+          {attentionQueue.length > 0 && <div className="mt-3 space-y-2">{attentionQueue.map((item) => <div key={item.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 text-xs"><div className="min-w-0"><div className="font-bold text-white">{item.title}</div><div className="text-slate-400">{item.detail}</div></div><button onClick={item.onClick} className="tap shrink-0 rounded-lg bg-rose-600 px-2 font-bold text-white">{item.actionLabel}</button></div>)}</div>}
           {injuredPlayers.length === 0 && attentionQueue.length === 0 && <p className="mt-3 text-xs text-slate-400">No current squad issues.</p>}
         </Card>
 

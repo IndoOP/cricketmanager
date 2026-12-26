@@ -30,7 +30,7 @@ describe('club management', () => {
     expect(t.squadIds).toContain(p.id);
     expect(q.contract.teamId).toBeNull();
   });
-  it('blocks international absences and rests overloaded bowlers', () => {
+  it('blocks international absences but leaves bowling rest optional', () => {
     const s = game(),
       t = s.teams[s.userTeamId];
     const a = t.squadIds.map((id) => s.players[id]);
@@ -44,11 +44,11 @@ describe('club management', () => {
     ];
     calendar(s);
     expect(p.absence).toBe('International series');
-    expect(b.absence).toBe('Bowling rest');
+    expect(b.absence).toBeUndefined();
     const xi = autoPickPlayingXI(t, s.players);
     expect(xi.playingXIIds).toHaveLength(11);
     expect(xi.playingXIIds).not.toContain(p.id);
-    expect(xi.playingXIIds).not.toContain(b.id);
+    expect(validateXI(t, s.players, [b.id]).some(error => error.includes(b.name))).toBe(false);
     expect(validateXI(t, s.players, [p.id])).toEqual(
       expect.arrayContaining([expect.stringContaining('International')]),
     );

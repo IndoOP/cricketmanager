@@ -29,19 +29,32 @@ export const CAMP_CONFIG = {
 } as const;
 
 export const FATIGUE_CONFIG = {
-  matchBase: 10,
-  paceBallCost: 0.9,
-  spinBallCost: 0.55,
-  facedBallCost: 0.25,
-  keeperBonus: 5,
-  awayBonus: 5,
-  baseDailyRecovery: 3,
+  matchBase: 6,
+  paceBallCost: 0.45,
+  spinBallCost: 0.3,
+  facedBallCost: 0.16,
+  keeperBonus: 3,
+  awayBonus: 2,
+  baseDailyRecovery: 7,
   fitnessCoachFactor: 0.06,
   medicalLevelFactor: 0.4,
   restMultiplier: 2,
   baseMatchInjuryProb: 0.004,
   fatigueInjurySlope: 0.06,
 } as const;
+
+// A full pace spell costs about 17 points before stamina and travel.
+function matchInjuryProbability(p: Player): number {
+  const recurrence = p.riskDays ? (p.riskDays > 7 ? 12 : 4) : 1;
+  const strain = 1 + Math.max(0, p.fatigue - 45) * FATIGUE_CONFIG.fatigueInjurySlope;
+  return FATIGUE_CONFIG.baseMatchInjuryProb * recurrence * (p.physical.injuryProneness / 50) * strain;
+}
+
+// Advisory only. Selection stays with the manager, even during a busy week.
+export function shouldRecommendRest(p: Player): boolean {
+  if (p.injury || p.absence) return false;
+  return (p.fatigue >= 65 || (p.riskDays ?? 0) > 0) && matchInjuryProbability(p) >= 0.01;
+}
 
 function getRelevantCoachRating(
   focus: TrainingFocus,
@@ -552,7 +565,7 @@ export function getGroomingReport(game: GameState, player: Player): GroomingRepo
   const isBowler = isBowlerOption(player);
   const isSpin = isSpinStyle(player.bowlingStyle);
   let recommendedFocus: TrainingFocus = 'FITNESS';
-  if (player.fatigue >= 65) recommendedFocus = 'REST';
+  if (shouldRecommendRest(player)) recommendedFocus = 'REST';
   else if (isBowler) {
     recommendedFocus = isSpin
       ? 'BOWLING_SPIN_VARIATIONS'
@@ -595,7 +608,7 @@ export function autoAssignBenchTraining(team: Team, players: Record<string, Play
     if (!p || p.injury) continue;
 
     let focus: TrainingFocus = 'FITNESS';
-    if (p.fatigue > 60) {
+    if (shouldRecommendRest(p)) {
       focus = 'REST';
     } else if (p.role === 'PACE_BOWLER') {
       const minStat = Math.min(p.bowling.accuracy, p.bowling.deathSkill, p.bowling.seam);
@@ -721,12 +734,7 @@ export function applyPostMatchCondition(
       p.form = Math.max(10, Math.min(95, Number((p.form + (won ? 1.5 : -1)).toFixed(1))));
     }
 
-    // Match injury risk: 0.004 * (proneness/50) * (1 + max(0, fatigue-45)*0.06)
-    const matchInjuryProb =
-      FATIGUE_CONFIG.baseMatchInjuryProb * (p.riskDays? (p.riskDays>7?12:4):1) *
-      (p.physical.injuryProneness / 50) *
-      (1 + Math.max(0, p.fatigue - 45) * FATIGUE_CONFIG.fatigueInjurySlope);
-    if (!p.injury && rng.chance(matchInjuryProb)) {
+    if (!p.injury && rng.chance(matchInjuryProbability(p))) {
       const inj = rng.pick(INJURY_TYPES);
       const days = Math.max(2, Math.round(rng.int(inj.minDays, inj.maxDays) * (1 - medicalBonus * 0.3)));
       p.injury = {

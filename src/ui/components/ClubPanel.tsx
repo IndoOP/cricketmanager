@@ -1,3 +1,4 @@
+import { shouldRecommendRest } from '../../engine/trainingEngine';
 import { useState } from 'react';
 import { useGameStore } from '../../state/gameStore';
 import { demand, negotiate, needs, derby } from '../../engine/club';
@@ -218,10 +219,11 @@ export function ClubPanel({
       <section className={box}>
         <b>Availability and workload</b>
         {a
-          .filter((p) => p.series || p.absence || p.injury || p.riskDays)
+          .filter((p) => p.series || p.absence || p.injury || p.riskDays || shouldRecommendRest(p))
           .map((p) => (
             <div key={p.id} className="flex flex-wrap items-center gap-2 text-amber-300">
               {p.name} · {p.absence ?? (p.series ? 'International duty D' + p.series.join('–') : '')}{' '}
+              {shouldRecommendRest(p) && <span>Fitness coach recommends rest due to injury risk. Available for selection.</span>}
               {!!p.riskDays && ' Recurrence risk ' + p.riskDays + 'd'}
               {p.injury && (
                 <>

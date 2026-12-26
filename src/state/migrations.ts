@@ -16,6 +16,10 @@ function clamp(v: number, lo: number, hi: number): number {
 export function migrateGameState(raw: GameState): GameState {
   const state = raw;
   const ver = state.version ?? 1;
+  // Older saves treated a workload recommendation as an availability lock.
+  for (const p of Object.values(state.players ?? {})) {
+    if (p.absence === 'Bowling rest') delete p.absence;
+  }
 
   if (ver < 3) {
     for (const p of Object.values(state.players ?? {})) {
