@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "benchmark": "vitest run scripts/realism.test.ts"
+    "benchmark": "vitest run scripts/realism.test.ts",
+    "benchmark:comparisons": "vitest run scripts/comparisons.test.ts"
   },
   "dependencies": {
     "dexie": "^4.0.11",
