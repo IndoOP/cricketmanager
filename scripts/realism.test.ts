@@ -1,3 +1,4 @@
+import {acceptJob} from '../src/engine/director'
 import { needs, deficit } from '../src/engine/club';
 import { it, vi, expect } from 'vitest';
 import * as engine from '../src/engine/matchEngine';
@@ -7,7 +8,10 @@ import { SeededRNG } from '../src/engine/rng';
 import { getPlayerOverall } from '../src/engine/playerUtils';
 it('reports ten seasons and 500 full length matches', () => {
   const s = createNewGame({ userTeamId: 'team_mi', difficulty: 'NORMAL', startAtLeague: false, seed: 42 });
+  const histogram=Array(11).fill(0)
+  let activeStart=0
   let n = 0,
+    firstBalls=0, allOut=0, hundreds=0, fifties=0, batRuns=0, faced=0, conceded=0,
     t = 0,
     c = 0,
     f = 0,
@@ -37,6 +41,17 @@ it('reports ten seasons and 500 full length matches', () => {
       t += Number(m.winnerId === m.tossWinnerId);
       c += Number(m.winnerId === m.innings2.battingTeamId);
       f += m.innings1.totalRuns;
+      firstBalls+=m.innings1.balls
+      allOut+=Number(m.innings1.wickets===10)
+      for(const inn of [m.innings1,m.innings2]){
+        histogram[inn.wickets]++
+        for(const a of inn.batters){
+          batRuns+=a.runs; faced+=a.balls
+          hundreds+=Number(a.runs>=100)
+          fifties+=Number(a.runs>=50&&a.runs<100)
+        }
+        for(const w of inn.bowlers)conceded+=w.runs
+      }
       w += m.innings1.wickets + m.innings2.wickets;
       for (const x of m.balls) {
         if (x.innings > 2) continue;
@@ -65,6 +80,20 @@ it('reports ten seasons and 500 full length matches', () => {
       }
       if (!measured && s.fixtures.some((x) => x.played)) {
         const a = Object.values(s.players).filter((x) => !x.isRetired && x.contract.teamId);
+        const active=Object.values(s.players).filter(x=>!x.isRetired)
+        if(!activeStart)activeStart=active.length
+        expect(active.length).toBeGreaterThanOrEqual(activeStart*.9)
+        expect(active.length).toBeLessThanOrEqual(activeStart*1.3)
+        const rosters=Object.values(s.teams).flatMap(t=>t.squadIds)
+        expect(new Set(rosters).size).toBe(rosters.length)
+        for(const t of Object.values(s.teams)){
+          expect(t.squadIds.length).toBeGreaterThanOrEqual(18)
+          expect(t.squadIds.length).toBeLessThanOrEqual(25)
+          expect(t.squadIds.filter(id=>s.players[id].isOverseas).length).toBeLessThanOrEqual(8)
+          expect(t.squadIds.every(id=>s.players[id].contract.teamId===t.id&&!s.players[id].isRetired)).toBe(true)
+          expect(t.finances.purseRemainingCr).toBeGreaterThanOrEqual(-.01)
+        }
+        console.log('Active',active.length,'under 23',active.filter(x=>x.age<23).length,'cumulative sample',n,'mean',f/n,'wickets',w/(2*n))
         report('S' + year + ' age', a.reduce((v, x) => v + x.age, 0) / a.length, 25, 30);
         report('S' + year + ' OVR', a.reduce((v, x) => v + getPlayerOverall(x), 0) / a.length, 65, 77);
         for (const t of Object.values(s.teams))
@@ -78,12 +107,15 @@ it('reports ten seasons and 500 full length matches', () => {
           }
         measured = true;
       }
+      if(s.sacked&&s.jobOffers?.length)acceptJob(s,s.jobOffers[0].teamId)
       advanceSingleDay(s, true);
     }
     expect(s.clock.seasonNumber).toBe(season + 1);
   }
   spy.mockRestore();
   const balls = l.reduce((a, b) => a + b);
+  console.log('Wickets per innings, 0 to 10',histogram)
+  console.log('First innings balls',firstBalls/n,'all out',allOut,'50s',fifties,'100s',hundreds,'strike rate',100*batRuns/faced,'economy',6*conceded/balls)
   report('first', f / n, 188, 198);
   report('RR', (6 * r) / balls, 9.45, 10);
   report('boundary %', (100 * b) / r, 62, 66);
@@ -108,7 +140,8 @@ it('reports ten seasons and 500 full length matches', () => {
   );
   expect(checks).toBe(90);
   expect(absent).toBeGreaterThan(0);
-  expect(rested).toBeGreaterThan(0);
+  // Workload advice should never lock a healthy player out of selection.
+  expect(rested).toBe(0);
   expect(gaps).toBe(0);
   expect(n).toBe(500);
 }, 300000);
