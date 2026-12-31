@@ -127,6 +127,7 @@ function unhappyReasons(state: GameState, ctx: Ctx, p: Player, team: Team): stri
   const r: string[] = [];
   if (cur.PLAYING_TIME <= -3) r.push('is not getting enough game time');
   if (cur.MONEY <= -3) r.push('feels underpaid');
+  if(p.room?.club===team.id&&p.room.concern)r.push(p.room.concern)
   if (p.happiness < 40) r.push('is unhappy at the club');
   return r;
 }
@@ -299,7 +300,7 @@ export function processPlayerMoves(state: GameState, rng: SeededRNG, force = fal
     const unhappy = unhappyReasons(state, ctx, p, club);
     if (best.a.diff < 8 && !(p.happiness < 35 && best.a.diff > 0)) continue;
 
-    const wantsAuction = p.contract.yearsRemaining <= 1 && t.ambition > 0.55 && getPlayerOverall(p) >= 68 && rng.chance(0.5);
+    const wantsAuction = (p.room?.club===club.id&&!!p.room.concern&&p.room.trust<42) || p.contract.yearsRemaining <= 1 && t.ambition > 0.55 && getPlayerOverall(p) >= 68 && rng.chance(0.5);
     const reasons = wantsAuction
       ? ['wants to test the auction market', ...best.a.reasons]
       : [...unhappy.map((u) => u), ...best.a.reasons.map((r) => `is drawn to ${best!.team.shortName} for ${r}`)];

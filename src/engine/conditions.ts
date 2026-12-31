@@ -148,7 +148,7 @@ export function liveConditions(c: MatchConditions, inningsNum: number, over: num
   const spinMove = clamp(Math.exp(0.85 * (r.turn - c.ref.turn)), 0.65, 1.5);
   const batEase = clamp(
     Math.exp(0.5 * (r.pace - c.ref.pace) + 0.3 * (r.bounce - c.ref.bounce) + 0.12 * (c.pitch.evenness - c.baseline.evenness)) *
-      (1 + 0.1 * r.dew * DEW_SCALE.v),
+      (1 + 0.15 * r.dew * DEW_SCALE.v),
     0.84,
     1.22
   );
@@ -305,7 +305,8 @@ function buildReport(
   const cover = grass > 0.55 ? 'with a healthy covering of grass' : grass > 0.3 ? 'with a light grass covering' : 'shaved down to bare, dry earth';
   const behaviour =
     battingRating >= 68 ? 'Expect runs on a true surface.' : battingRating <= 38 ? 'A low-scoring contest is likely.' : 'Should offer something for everyone.';
-  const headline = `${surface} surface ${cover}. ${behaviour}`;
+  const type = grass>.61?'Green seamer':dry>.68?'Dry turner':even<.52?'Two-paced':hardness>.76?'High bounce':paceTrue<.43?'Slow':even>.78?'Flat':'Balanced'
+  const headline = `${type} - ${surface} surface ${cover}. ${behaviour}`;
 
   const temp = `${weather.temperatureC}°C`;
   const sky = weather.cloudCover > 0.6 ? 'overcast' : weather.cloudCover > 0.3 ? 'partly cloudy' : 'clear skies';

@@ -2,6 +2,7 @@
 // when to use the impact player, and who goes out for a super over.
 // Pure functions of match state. The only randomness is a little judgement noise in bowler choice.
 
+import {context,matchup} from './intelligence'
 import { FieldPreset, Player, Team } from './types';
 import { SeededRNG } from './rng';
 import { getBattingRating, getBowlingRating, isBowlerOption, isSpinStyle } from './playerUtils';
@@ -56,14 +57,16 @@ export function chooseBowlerForOver(
     const isSpin = isSpinStyle(p.bowlingStyle);
     const oversBowled = Math.floor(b.balls / 6);
     const oversLeftForBowler = maxOversPerBowler - oversBowled;
-    let score = getBowlingRating(p);
+    const phases=context(p).phases
+    const fit=phases[ph.isPowerplay?0:ph.isDeath?2:1]
+    let score = getBowlingRating(p)*.66+fit*.34-matchup(striker,p).edge*.25
+    if(!ph.isDeath&&over>6&&phases[2]>=80&&oversLeftForBowler<=2)score-=12
 
     // Don't strand a bowler with too many overs left at the end of the innings.
     if (oversLeftForBowler >= Math.ceil(oversRemainingInInnings / 2) && oversRemainingInInnings <= 4) score += 25;
 
     if (ph.isPowerplay) {
-      if (!isSpin) score += p.bowling.swing * 0.25 + 8;
-      else score -= 6;
+      score += phases[0]*.23;
       if (plan.powerplayBowlerIds.includes(p.id)) score += 18;
     } else if (ph.isDeath) {
       score += p.bowling.deathSkill * 0.35;
@@ -74,8 +77,7 @@ export function chooseBowlerForOver(
       if (plan.middleBowlerIds.includes(p.id)) score += 15;
     }
 
-    const duel=striker.duels?.[p.id]
-    if(duel&&duel[0]>=8)score+=Math.max(-5,Math.min(5,(1.6*duel[0]-duel[1]+4*duel[2])/4))
+    // The matchup score already includes sample-weighted duel history.
     if(!ph.isDeath && oversLeftForBowler <= (bowlingTeam.reserve?.[p.id]??0))score-=100
     if (bowlingTeam.tactics.saveBestDeathBowler && !ph.isDeath && p.bowling.deathSkill >= 78 && oversBowled >= 2) score -= 14;
     if (bowlingTeam.tactics.preferSpinVsLeftHanders && striker.battingHand === 'LHB' && p.bowlingStyle === 'OB') score += 10;
@@ -105,17 +107,20 @@ export function aiNextBatter(
   players: Record<string, Player>,
   over: number,
   totalOvers: number,
-  requiredRate: number | null
+  requiredRate: number | null, bowler?:Player, slot=3
 ): string {
   if (availableIds.length <= 1) return availableIds[0];
   const ph = phaseOf(over, totalOvers);
   const desperate = requiredRate !== null && requiredRate > 11 && over >= totalOvers * 0.5;
-  if (!ph.isDeath && !desperate) return availableIds[0];
+  if (!bowler && !ph.isDeath && !desperate) return availableIds[0];
   const cands = availableIds.slice(0, 3);
   const score = (id: string): number => {
     const p = players[id];
     if (!p) return 0;
-    return getBattingRating(p) + p.batting.power * 0.25 + (p.archetype === 'FINISHER' ? 6 : 0);
+    const fit=bowler?context(p).positions[slot-1]??60:60
+    const edge=bowler?matchup(p,bowler).edge:0
+    if(!ph.isDeath&&!desperate)return getBattingRating(p)+fit*.35+edge*.42
+    return getBattingRating(p) + edge*.32 + p.batting.power * 0.25 + (p.archetype === 'FINISHER' ? 6 : 0);
   };
   let best = cands[0];
   let bestScore = score(best) + 5; // order has a little inertia
@@ -171,7 +176,7 @@ export function planImpact(
   players: Record<string, Player>
 ): ImpactPick | null {
   const xi = xiIds.map((id) => players[id]).filter(Boolean);
-  const subs = impactIds.map((id) => players[id]).filter((p): p is Player => Boolean(p) && !p.absence && !p.injury && !xiIds.includes(p.id));
+  const subs = impactIds.map((id) => players[id]).filter((p): p is Player => Boolean(p) && !p.absence && !p.injury && !xiIds.includes(p.id) && (!p.isOverseas||overseasCount(xiIds,players)<4));
   if (subs.length === 0 || xi.length === 0) return null;
 
   const rate = role === 'BOWL' ? (p: Player): number => getBowlingRating(p) : (p: Player): number => getBattingRating(p);
@@ -192,7 +197,7 @@ export function planImpact(
 
   const margin = role === 'BOWL' ? 4 : 6;
   if (rate(best) - rate(weakest) < margin) return null;
-  if (best.isOverseas && !weakest.isOverseas && overseasCount(xiIds, players) >= 4) return null;
+
   return { subId: best.id, replacedId: weakest.id };
 }
 

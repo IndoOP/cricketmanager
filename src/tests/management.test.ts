@@ -59,7 +59,10 @@ describe('Player identity and management', () => {
     p.development = { goal: 'OPENER' };
     p.injury = null;
     p.absence = undefined;
-    for (let i = 0; i < 6; i++) weekly(s);
+    for (let i = 0; i < 10; i++) weekly(s);
+    expect(p.role).toBe('MIDDLE_ORDER');
+    p.pathway={battingGames:3};
+    weekly(s);
     expect(p.role).toBe('OPENER');
     p.age = 21;
     p.isUncapped = true;

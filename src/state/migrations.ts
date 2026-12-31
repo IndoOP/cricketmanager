@@ -3,7 +3,7 @@ import { syncFreeAgentPool } from '../engine/scoutingEngine';
 import { repairSquadIntegrity } from '../engine/auctionEngine';
 import { ALL_RATING_KEYS, getPlayerAttr, recomputeRatings } from '../engine/ratingLayers';
 
-export const CURRENT_STATE_VERSION = 6;
+export const CURRENT_STATE_VERSION = 8;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -89,5 +89,20 @@ export function migrateGameState(raw: GameState): GameState {
     state.version = 6;
   }
 
+  if (ver < 7) {
+    // Skill and role views are derived on demand, including for legacy players.
+    for (const p of Object.values(state.players ?? {})) p.duels ??= {};
+    for(const r of Object.values(state.scoutReports??{})) if(r.estimatedPotentialMin===r.estimatedPotentialMax){
+      const centre=Math.round(r.estimatedPotentialMin/5)*5
+      r.estimatedPotentialMin=Math.max(0,centre-3)
+      r.estimatedPotentialMax=Math.min(100,centre+3)
+    }
+    state.version = 7;
+  }
+  if(ver<8){
+    state.manager??={expires:state.clock.seasonNumber+1,since:state.clock.seasonNumber,appointments:1,dismissals:0,years:[]}
+    if(state.sacked&&!state.jobOffers?.length)state.jobOffers=Object.values(state.teams).filter(t=>t.id!==state.userTeamId).slice(0,3).map(t=>({teamId:t.id,target:t.board.target}))
+    state.version=8
+  }
   return state;
 }

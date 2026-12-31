@@ -1,3 +1,4 @@
+import {developmentFactor,retireToStaff} from './pathways'
 import {reconsider} from './career'
 import { DevelopmentPath, GameState, GroomingState, MatchResult, Player, PlayerTrainingPlan, TagId, Team, TrainingFocus } from './types';
 import { SeededRNG } from './rng';
@@ -65,6 +66,7 @@ function getRelevantCoachRating(
   fitness: number
 ): number {
   switch (focus) {
+    case 'STRIKE_ROTATION':
     case 'BATTING_PACE':
     case 'BATTING_SPIN':
     case 'POWER_HITTING':
@@ -72,6 +74,7 @@ function getRelevantCoachRating(
     case 'DEATH_BATTING':
     case 'SPIN_HITTING':
       return bat;
+    case 'CHANGE_OF_PACE':
     case 'BOWLING_ACCURACY':
     case 'BOWLING_PACE_SEAM':
     case 'BOWLING_SPIN_VARIATIONS':
@@ -92,6 +95,10 @@ function pickWeightedDevAttribute(player: Player, focus: TrainingFocus, rng: See
   const isSpin = isSpinStyle(player.bowlingStyle);
   let pool: string[];
   switch (focus) {
+    case 'STRIKE_ROTATION':
+      pool=['batting.timing','batting.running','batting.temperament'];break;
+    case 'CHANGE_OF_PACE':
+      pool=isBowler?['bowling.variations','bowling.accuracy','bowling.variations']:['batting.timing'];break;
     case 'BATTING_PACE':
       pool = ['batting.vsPace', 'batting.timing', 'batting.temperament'];
       break;
@@ -294,6 +301,7 @@ export function processDailyTeamCondition(state: GameState, rng: SeededRNG): str
       const isStarter = team.playingXIIds.includes(pid);
       const isSub = team.impactPlayerIds.includes(pid);
       let happinessTarget = 70;
+      if(player.room?.club===team.id)happinessTarget+=(player.room.trust+player.room.role+player.room.opportunity-180)*.1
       if (player.playingTimePromise === 'STARTER') {
         happinessTarget += isStarter ? 10 : state.clock.phase === 'LEAGUE' ? -25 : 0;
       } else if (player.playingTimePromise === 'ROTATION') {
@@ -340,6 +348,7 @@ export function processDailyTeamCondition(state: GameState, rng: SeededRNG): str
           const playedSince = player.careerStats.matches - player.rolePromise.startMatches;
           if (playedSince < player.rolePromise.minMatches) {
             player.happiness = Math.max(5, player.happiness - 30);
+            if(player.room)player.room.trust=Math.max(1,player.room.trust-12)
             team.dressingRoomCohesion = Math.max(10, team.dressingRoomCohesion - 5);
             state.inbox.unshift({
               id: `msg_promise_broken_${state.clock.day}_${pid}`,
@@ -474,6 +483,7 @@ export function processMonthlyDevelopment(state: GameState, rng: SeededRNG): str
       const xp = p.xp ?? 0;
       let gain = (xp / DEVELOPMENT_CONFIG.xpDivisor) * ageRate * (p.hidden.developmentRate / 70) * Math.min(1, room / 10);
 
+      gain*=developmentFactor(p)
       // Facility academy bonus for young players
       if (p.age <= 23) gain *= academyBonus*(team.policy?.focus==='Youth'?1.25:1);
       if(team.policy?.focus==='Recovery')gain*=.92;
@@ -804,6 +814,7 @@ export function processOffSeasonProgression(state: GameState, rng: SeededRNG): s
       if(p.age<DEVELOPMENT_CONFIG.forcedRetirementAge&&reconsider(state,p))continue
       p.isRetired = true;
       retiredNames.push(p.name);
+      retireToStaff(state,p);
       if (isHallOfFameEligible(p)) {
         p.hallOfFame = true;
         if (!state.hallOfFameIds) state.hallOfFameIds = [];
@@ -905,6 +916,7 @@ export function estimateCampGain(team: Team, player: Player): number {
   const ageRate = player.age <= 21 ? 1.0 : player.age <= 24 ? 0.78 : player.age <= 27 ? 0.5 : player.age <= 30 ? 0.25 : 0.08;
   const ovr = getPlayerOverall(player);
   let gain = (xp / DEVELOPMENT_CONFIG.xpDivisor) * ageRate * (player.hidden.developmentRate / 70) * Math.min(1, room / 10);
+  gain*=developmentFactor(player)
   if (ovr >= 82) gain *= 0.35; else if (ovr >= 76) gain *= 0.65;
   return Math.round(Math.min(gain, room) * 10) / 10;
 }

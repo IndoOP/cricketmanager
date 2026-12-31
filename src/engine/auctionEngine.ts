@@ -1,3 +1,6 @@
+import {objectives} from './director'
+import {bulletin} from './career'
+import {balance as squadBalance,coverage,preference,projection} from './recruitment'
 import {balance,deficit,demand,negotiate,calendar} from './club'
 import { AuctionState, DifficultyLevel, GameState, Player, Team } from './types';
 import { SeededRNG } from './rng';
@@ -56,6 +59,7 @@ export function buildAiAuctionTargetPlans(state: GameState, includeUser = false)
     const slotsNeeded = Math.max(2, MIN_SQUAD_SIZE - squad.length + 2);
     const osSlotsLeft = Math.max(0, MAX_OVERSEAS - overseasCount);
 
+    const missing=squadBalance(squad)
     const roleCounts: Record<string, number> = {};
     for (const p of squad) {
       roleCounts[p.role] = (roleCounts[p.role] ?? 0) + 1;
@@ -65,7 +69,8 @@ export function buildAiAuctionTargetPlans(state: GameState, includeUser = false)
       .filter((p) => !p.isOverseas || osSlotsLeft > 0)
       .map((p) => {
         const ovr = getPlayerOverall(p);
-        let score = ovr;
+        const estimate=p.careerStats.matches<30?Math.round(ovr+stableNormal(team.id+p.id)*4):ovr
+        let score = estimate+preference(team,p)+Math.min(9,coverage(p,p.careerStats.matches<30?estimate:undefined).filter(k=>missing[k]>0).length*2);
         const count = roleCounts[p.role] ?? 0;
         if (count === 0) score += 14;
         else if (count === 1) score += 6;
@@ -147,8 +152,8 @@ export function computePoolStats(pool: Player[]): { mean: number; sd: number } {
 }
 
 /** Price (Cr) a player is worth at market factor 1, from where he stands in the pool. */
-export function intrinsicValue(player: Player, stats: { mean: number; sd: number }): number {
-  const z = (getPlayerOverall(player) - stats.mean) / stats.sd;
+export function intrinsicValue(player: Player, stats: { mean: number; sd: number },rating=getPlayerOverall(player)): number {
+  const z = (rating - stats.mean) / stats.sd;
   return Math.min(30, AUCTION_TUNING.base * Math.exp(AUCTION_TUNING.slope * z));
 }
 
@@ -207,9 +212,9 @@ export function evaluatePlayerAuctionValue(
   auction?: AuctionState,
   difficulty: DifficultyLevel = 'NORMAL'
 ): number {
-  const ovr = getPlayerOverall(player);
+  const ovr = getPlayerOverall(player)+(player.careerStats.matches<30?stableNormal(team.id+player.id)*4:0);
   const stats = auction?.poolStats ?? { mean: 66, sd: 4 };
-  let value = intrinsicValue(player, stats) * (auction?.marketFactor ?? 1.25);
+  let value = intrinsicValue(player, stats,ovr) * (auction?.marketFactor ?? 1.25);
   if (!team.isUserControlled) {
     value *= DIFFICULTY_MODIFIERS[difficulty].aiBidMult;
     if (player.careerStats.matches < 30) {
@@ -224,6 +229,8 @@ export function evaluatePlayerAuctionValue(
   if (player.age <= 24) mult *= 1.35;
   else if (player.age >= 33) mult *= 0.65;
 
+  mult*=1+preference(team,player)*.022+(projection(player)-getPlayerOverall(player))*.008
+  if(player.injury||player.recurrence)mult*=.87
   // Strategy profile
   if (team.aiStrategy === 'BUY_STARS' && ovr >= stats.mean + 2 * stats.sd * 0.75) mult *= 1.22;
   if (team.aiStrategy === 'VALUE_HUNTER' && ovr >= stats.mean + 2 * stats.sd * 0.75) mult *= 0.88;
@@ -232,6 +239,11 @@ export function evaluatePlayerAuctionValue(
 
   // Positional need
   const squad = team.squadIds.map((id) => players[id]).filter(Boolean);
+  if(squad.length>=6){
+    const missing=squadBalance(squad)
+    const fit=coverage(player,player.careerStats.matches<30?ovr:undefined).filter(k=>missing[k]>0&&k!=='Depth'&&k!=='Domestic')
+    mult*=1+Math.min(.18,.06*fit.length)
+  }
   if(deficit([...squad,player])<deficit(squad)) mult*=1.45;
   const sameRoleCount = squad.filter((p) => p.role === player.role).length;
   const wkCount = squad.filter((p) => p.role === 'WICKETKEEPER').length;
@@ -586,8 +598,8 @@ export function finalizeRetentionsAndStartAuction(state: GameState, rng: SeededR
     [...allFree]
       .sort(
         (a, b) =>
-          0.6 * getPlayerOverall(b) + 0.4 * b.hidden.potential -
-          (0.6 * getPlayerOverall(a) + 0.4 * a.hidden.potential)
+          0.6 * getPlayerOverall(b) + 0.4 * projection(b) -
+          (0.6 * getPlayerOverall(a) + 0.4 * projection(a))
       )
       .slice(0, 60)
       .map((p) => p.id)
@@ -1134,6 +1146,11 @@ export function completeAuction(state: GameState): void {
     sales:state.auction.soldLog.map(x=>[x.playerId,x.teamId,x.priceCr,Number(intrinsicValue(state.players[x.playerId],stats).toFixed(2))]),
     power:Object.values(state.teams).map((t):[string,number]=>[t.id,Number((t.playingXIIds.reduce((v,id)=>v+getPlayerOverall(state.players[id]),0)/Math.max(1,t.playingXIIds.length)).toFixed(1))]).sort((a,b)=>b[1]-a[1])
   })
+  objectives(state)
+  const club=state.teams[state.userTeamId]
+  bulletin(state,club.shortName+' set season objective',club.board.target.replaceAll('_',' ')+' · Captain '+(state.players[club.captainId??'']?.name??'undecided'))
+  const topSale=[...state.auction.soldLog].sort((a,b)=>b.priceCr-a.priceCr)[0]
+  if(topSale)bulletin(state,'Top auction signing',state.teams[topSale.teamId].name+' signed '+state.players[topSale.playerId].name+' for ₹'+topSale.priceCr+' Cr.')
   // Post auction grade to inbox
   const userTeam = state.teams[state.userTeamId];
   const avgOvr = Math.round(

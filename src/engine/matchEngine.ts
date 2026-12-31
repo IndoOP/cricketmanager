@@ -83,6 +83,7 @@ export interface LiveInningsState {
   inningsNum: 1 | 2 | 3 | 4; // 3 & 4 are super-over innings
   battingTeamId: string;
   bowlingTeamId: string;
+  entrySlots?: Record<string,number>;
   batOrderIds: string[];
   bowlXIIds: string[];
   strikerId: string;
@@ -130,12 +131,15 @@ export interface LiveInningsState {
   subbedOutIds: string[];
   /** Bowler currently on consecutive wickets (hat-trick tracking). */
   hatTrick: { bowlerId: string; count: number } | null;
+  orders?:import('./ballModel').BowlingOrders;
+  nextIn?:string;
   bowlerPlan?: BowlerPlan;
   timeoutsLeft?: number;
   timeoutOversLeft?: number;
 }
 
 export interface LiveMatchState {
+  nominatedSubs?:Record<string,string[]>;
   matchId: string;
   seasonNumber: number;
   stage: MatchResult['stage'];
@@ -279,8 +283,13 @@ function newBatterStat(id: string): BatterInnings {
   return { playerId: id, runs: 0, balls: 0, fours: 0, sixes: 0, isOut: false, dismissalText: 'not out', strikeRate: 0 };
 }
 
-function maxBallsPerBowler(scheduledOvers: number): number {
-  return Math.ceil(scheduledOvers / 5) * 6;
+// In a shortened game only the remainder can bowl an extra over.
+export function remainingQuota(inn:LiveInningsState,id:string){
+  const base=Math.floor(inn.scheduledOvers/5)*6
+  const used=inn.bowlerStats[id]?.balls??0
+  const extended=Object.values(inn.bowlerStats).filter(s=>s.balls>base).length
+  const extra=used>base||extended<inn.scheduledOvers%5
+  return Math.max(0,base+(extra?6:0)-used)
 }
 
 function counters(inn: LiveInningsState, players: Record<string, Player>): BowlerCounter[] {
@@ -299,7 +308,9 @@ function pickBowler(
   conds: MatchConditions,
   rng: SeededRNG
 ): string {
-  const cs = counters(inn, players);
+  const all=counters(inn,players)
+  const eligible=all.filter(b=>remainingQuota(inn,b.player.id)>0)
+  const cs=eligible.length?eligible:all
   const cap = Math.ceil(inn.scheduledOvers / 5);
   const cond = liveConditions(conds, inn.inningsNum > 2 ? 2 : inn.inningsNum, over);
   try {
@@ -396,6 +407,14 @@ function applyImpactSwap(
   replacedId: string,
   players?: Record<string, Player>
 ): boolean {
+  const xi=inn.battingTeamId===teamId?inn.batOrderIds:inn.bowlXIIds
+  if(!xi.includes(replacedId)||xi.includes(subId))return false
+  if(players){
+    const sub=players[subId]
+    if(!sub||sub.injury||sub.absence||sub.contract.teamId!==teamId)return false
+    if(sub.isOverseas&&xi.filter(id=>players[id]?.isOverseas).length>=4)return false
+    if(inn.bowlingTeamId===teamId&&replacedId===inn.currentBowlerId&&!isBowlerOption(sub))return false
+  }
   if (inn.battingTeamId === teamId) {
     if (replacedId === inn.strikerId || replacedId === inn.nonStrikerId) return false;
     const st = inn.batterStats[replacedId];
@@ -464,8 +483,8 @@ export function initLiveMatch(input: MatchInput): LiveMatchState {
 
   const batFirst = tossDecision === 'BAT' ? tossWinner : tossLoser;
   const bowlFirst = tossDecision === 'BAT' ? tossLoser : tossWinner;
-  const turn=(conditions.pitch.dryness-conditions.pitch.grass)*5
-  prepareTeamForMatch(batFirst,players,turn-conditions.dew.intensity*4)
+  const turn=(conditions.report.spin-conditions.report.pace)*.06
+  prepareTeamForMatch(batFirst,players,turn-(conditions.report.dewExpectation==='HEAVY'?3:0))
   prepareTeamForMatch(bowlFirst,players,turn)
 
   // Pre-match rain delay shortens both innings.
@@ -501,6 +520,7 @@ export function initLiveMatch(input: MatchInput): LiveMatchState {
   const expectedFull = venue.parScore + 28 * (conditions.pitch.pace - conditions.baseline.pace);
 
   const live: LiveMatchState = {
+    nominatedSubs:{[batFirst.id]:resolveTeamXIForToss(batFirst,true,players).impactIds,[bowlFirst.id]:resolveTeamXIForToss(bowlFirst,false,players).impactIds},
     matchId,
     seasonNumber,
     stage,
@@ -606,9 +626,8 @@ function activeInn(live: LiveMatchState): LiveInningsState {
 
 export function getEligibleLiveBowlers(live: LiveMatchState): string[] {
   const inn = live.currentInnings === 1 ? live.innings1 : live.innings2!;
-  const maxBalls = maxBallsPerBowler(inn.scheduledOvers);
   const entries = Object.entries(inn.bowlerStats).filter(([pid]) => !inn.subbedOutIds.includes(pid));
-  const underCap = entries.filter(([, st]) => st.balls < maxBalls).map(([pid]) => pid);
+  const underCap = entries.filter(([id]) => remainingQuota(inn,id)>0).map(([pid]) => pid);
   const pool = underCap.length > 0 ? underCap : entries.sort((a, b) => a[1].balls - b[1].balls).map(([pid]) => pid);
   const nonConsecutive = pool.filter((pid) => pid !== inn.lastBowlerId);
   return nonConsecutive.length > 0 ? nonConsecutive : pool;
@@ -629,7 +648,9 @@ export function selectNextLiveBatter(live: LiveMatchState, batterId?: string): v
     live.dismissedBatterId = undefined;
     return;
   }
-  const chosenId = batterId && available.includes(batterId) ? batterId : available[0];
+  const chosenId = batterId && available.includes(batterId) ? batterId : inn.nextIn && available.includes(inn.nextIn)?inn.nextIn:available[0];
+  inn.nextIn=undefined;
+  (inn.entrySlots ??= {})[chosenId] = inn.wickets+2;
   if (inn.strikerId === live.dismissedBatterId) inn.strikerId = chosenId;
   else if (inn.nonStrikerId === live.dismissedBatterId) inn.nonStrikerId = chosenId;
   else inn.strikerId = chosenId;
@@ -651,6 +672,7 @@ export function applyUserImpactSub(
   players?: Record<string, Player>
 ): boolean {
   if (live.userImpactSub || live.impact[userTeamId]) return false;
+  if(live.nominatedSubs&&!live.nominatedSubs[userTeamId]?.includes(subId))return false;
   const inn = live.currentInnings === 1 ? live.innings1 : live.innings2;
   if (!inn) return false;
   if (!applyImpactSwap(inn, userTeamId, subId, replacedId, players)) return false;
@@ -887,6 +909,8 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
   const keeper = keeperOf(bowlingTeam, bowlXI);
 
   const env: BallEnv = {
+    orders: inn.orders,
+    position: inn.entrySlots?.[striker.id] ?? inn.batOrderIds.indexOf(striker.id)+1,
     over: inn.over,
     totalOvers: sched,
     legalBalls: inn.legalBalls,
@@ -927,7 +951,7 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
     executionBonus:bowlingTeam.policy?.focus==='Execution'?.055:0,
     bowlerPlan: adapting?(ph.isDeath?'YORKERS':striker.batting.power>74?'WIDE_LINE':'SHORT'):(inn.bowlerPlan??'NORMAL'),
     isPlayoff: live.stage !== 'LEAGUE',
-    strikerApproachOverride: battingTeam.tactics.battingPlan?.[striker.id]?.approach,
+    strikerApproachOverride: live.batterIntents?.[striker.id] ?? (userBowling?undefined:live.liveBattingApproach) ?? battingTeam.tactics.battingPlan?.[striker.id]?.approach,
   };
 
   const res = simulateDelivery(env, rng);
@@ -1021,7 +1045,8 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
         } else {
           const ballsLeft = Math.max(1, sched * 6 - inn.legalBalls);
           const rrr = inn.targetRuns !== undefined ? ((inn.targetRuns - inn.totalRuns) / ballsLeft) * 6 : null;
-          const nextId = so ? available[0] : aiNextBatter(available, ctx.players, inn.over, sched, rrr);
+          const nextId = so ? available[0] : aiNextBatter(available, ctx.players, inn.over, sched, rrr,bowler,inn.wickets+2);
+          (inn.entrySlots ??= {})[nextId] = inn.wickets+2;
           if (inn.strikerId === dismissedId) inn.strikerId = nextId;
           else inn.nonStrikerId = nextId;
           inn.currentPartnership = { batter1Id: inn.strikerId, batter2Id: inn.nonStrikerId, runs: 0, balls: 0, wicketNumber: inn.wickets + 1 };
@@ -1057,6 +1082,10 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
     length:res.length,
     missed:res.missed||undefined,
     confidence:50+trend*3,
+    expectedBat:res.expectedBat,expectedCharge:res.expectedCharge,
+    battingOrder:env.strikerApproachOverride??env.approach,
+    bowlingOrder:[env.bowlerPlan,inn.orders?.aggression,field].filter(Boolean).join(' / '),
+    pressure:ph.isDeath||inn.wickets>=6||(env.targetRuns!==undefined&&(env.targetRuns-env.totalRuns)*6>10*(sched*6-env.legalBalls)),
     xRuns:Number(res.xRuns?.toFixed(3)),
     xWickets:Number(res.xWickets?.toFixed(4)),
     drsOverturned: res.drsOverturned,
@@ -1084,7 +1113,7 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
     inn.overWickets = 0;
     inn.currentOverBalls = [];
     inn.lastBowlerId = inn.currentBowlerId;
-    inn.bowlerPlan = 'NORMAL';
+    // Keep the manager's plan until it is changed.
     if ((inn.timeoutOversLeft ?? 0) > 0) inn.timeoutOversLeft = inn.timeoutOversLeft! - 1;
     [inn.strikerId, inn.nonStrikerId] = [inn.nonStrikerId, inn.strikerId];
 
@@ -1105,7 +1134,7 @@ export function stepBall(live: LiveMatchState, ctx: Ctx, rng: SeededRNG): void {
   }
 
   // ---- win probability ---------------------------------------------------
-  if (!so && res.isLegal) event.wp = winProb(live, inn, ctx.players);
+  if (!so && (res.isLegal || (inn.targetRuns!==undefined && inn.totalRuns>=inn.targetRuns))) event.wp = winProb(live, inn, ctx.players);
 
   // ---- innings end ---------------------------------------------------------
   const exhausted =

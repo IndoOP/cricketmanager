@@ -1,3 +1,4 @@
+import {preference} from '../engine/recruitment'
 import teamsRaw from './teams.json';
 import venuesRaw from './venues.json';
 import squads2027Raw from './ipl2027_squads.json';
@@ -346,7 +347,7 @@ export function autoPickPlayingXI(team: Team, players: Record<string, Player>, p
   wicketkeeperId: string | null;
 } {
   const effectiveScore = (p: Player) =>
-    getPlayerOverall(p) + (p.role.includes("SPIN")?pitchBias:p.role.includes("PACE")?-pitchBias:0) + (p.form - 50) * 0.08 - Math.max(0, p.fatigue - 45) * 0.25;
+    getPlayerOverall(p) + (team.isUserControlled?0:preference(team,p)*.45) + (p.role.includes("SPIN")?pitchBias:p.role.includes("PACE")?-pitchBias:0) + (p.form - 50) * 0.08 - Math.max(0, p.fatigue - 45) * 0.25;
 
   const available = team.squadIds
     .map((id) => players[id])
@@ -411,7 +412,7 @@ export function autoPickPlayingXI(team: Team, players: Record<string, Player>, p
   picked.sort((a, b) => orderWeight(a.role) - orderWeight(b.role));
 
   const pickedIds = new Set(picked.map((p) => p.id));
-  const impactSubs = available.filter((p) => !pickedIds.has(p.id)).slice(0, 4).map((p) => p.id);
+  const impactSubs = available.filter((p) => !pickedIds.has(p.id)&&(!p.isOverseas||overseasCount<4)).slice(0, 4).map((p) => p.id);
 
   const captain = [...picked].sort((a, b) => b.mental.leadership - a.mental.leadership)[0] ?? picked[0];
   const vice = [...picked].filter((p) => p.id !== captain?.id).sort((a, b) => b.mental.leadership - a.mental.leadership)[0] ?? picked[1];

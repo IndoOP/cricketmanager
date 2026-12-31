@@ -1,4 +1,7 @@
 import { applyTimeline, addLegends } from '../data/careerModes';
+import {currentYear,dressingRoom,endReview,manager,objectives,renew} from './director'
+import {bulletin} from './career'
+import {recordPractice} from './pathways'
 import {academy,evolve,gateIncome,settle,weekly} from './career'
 import {logMatch} from './individuality'
 import {calendar,domestic,aftermath,derby} from './club'
@@ -145,7 +148,7 @@ export function createNewGame(options: {
   const standings = createInitialStandings(teams);
 
   const state: GameState = {
-    version: 3,
+    version: 8,
     careerMode,
     saveId: `save_${Date.now()}`,
     saveName: `${teams[options.userTeamId].shortName} ${timeline ? 'Real Timeline 2027' : careerMode === 'LEGACY' ? 'Legacy' : 'Career'}`,
@@ -223,6 +226,10 @@ export function createNewGame(options: {
     fastForwardAuction(state, rng);
   }
 
+  manager(state)
+  objectives(state)
+  const welcome=state.inbox.find(x=>x.id==='msg_welcome')
+  if(welcome)welcome.body='Your board at '+state.teams[state.userTeamId].name+' expects you to '+state.teams[state.userTeamId].board.target.replaceAll('_',' ').toLowerCase()+'. Targets are reviewed after each auction.'
   state.rngState = rng.getState();
   return state;
 }
@@ -416,6 +423,8 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
 
   // Post-match grooming growth for uncapped / prospect players.
   applyGroomingGrowth(state, result, matchedPlayerIds);
+  if(!state.sacked&&[result.homeTeamId,result.awayTeamId].includes(state.userTeamId))currentYear(state)
+  recordPractice(state,result)
   logMatch(state,result)
   aftermath(state,result,matchedPlayerIds)
 
@@ -519,7 +528,7 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
           userTeam.board.ultimatum = null;
           triggerSackingAndJobOffers(state, rng, 'You failed to hit the 3-win board ultimatum.');
         }
-      } else if (userTeam.board.confidence < 30) {
+      } else if (!state.sacked && currentYear(state).games>=5 && userTeam.board.confidence < 30) {
         userTeam.board.warningsIssued += 1;
         userTeam.board.ultimatum = { matchesLeft: 5, winsNeeded: 3, winsSoFar: 0 };
         state.inbox.unshift({
@@ -535,6 +544,7 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
     }
   }
 
+  dressingRoom(state,result,matchedPlayerIds)
   // 4. Advance Playoff bracket if applicable
   handlePlayoffProgression(state, fixture, result);
   evaluateAchievements(state, { matchResult: result });
@@ -561,6 +571,10 @@ export function applyMatchResultToState(state: GameState, fixture: Fixture, resu
 }
 
 function triggerSackingAndJobOffers(state: GameState, rng: SeededRNG, reason: string): void {
+  if(state.sacked)return
+  manager(state).dismissals++
+  delete manager(state).renewal
+  bulletin(state,state.teams[state.userTeamId].name+' dismiss their manager',reason)
   state.sacked = true;
   const candidates = rng
     .shuffle(Object.values(state.teams).filter((t) => t.id !== state.userTeamId))
@@ -689,7 +703,7 @@ export function advanceSingleDay(
   pendingUserMatchFixtureId: string | null;
 } {
   // The calendar is frozen while the off-season is being worked through.
-  if (state.offSeason) return { pendingUserMatchFixtureId: null };
+  if (state.offSeason || (pauseForOffSeason&&state.sacked)) return { pendingUserMatchFixtureId: null };
   const rng = new SeededRNG(state.rngState);
 
   // If today has an unplayed user match and not autoSimUserMatch, pause and notify UI
@@ -763,7 +777,7 @@ export function advanceSingleDay(
       title: q.title,
       body: q.body + (state.inbox.find(x=>x.conversationPlayerId&&x.seasonNumber===state.clock.seasonNumber) ? ' Reporters also want to know how you are handling recent player concerns.' : ''),
       isRead: false,
-      actionRequired: true,
+      actionRequired: false,
       pressOptions: q.options,
     });
   }
@@ -782,6 +796,7 @@ export function advanceSingleDay(
       generatePlayoffFixturesIfNeeded(state);
     }
     if (newPhase === 'LEAGUE') {
+      if(!state.sacked){renew(state);state.jobOffers=[]}
       state.tradeWindowOpen = false;
     }
   }
@@ -846,7 +861,8 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
   }
   for (const p of Object.values(state.players)) {
     evaluatePlayerTags(p, state.clock.seasonNumber);
-    if (!p.isRetired || p.seasonStats.matches) {
+    // A free agent with no appearances has no franchise season to archive.
+    if ((!p.isRetired && p.contract.teamId) || p.seasonStats.matches) {
       if(p.seasonStats.matches) p.careerStats.seasons += 1;
       if (!p.seasonHistory) p.seasonHistory = [];
       p.seasonHistory.push({
@@ -928,7 +944,8 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
       ? 3
       : 4;
   const actualTier = champId === userTeam.id ? 1 : userPos <= 4 ? 2 : userPos <= 6 ? 3 : 4;
-  const tiersMissed = Math.max(0, actualTier - targetTier);
+  const youthPlayed=userTeam.squadIds.some(id=>state.players[id]?.age<=23&&state.players[id].seasonStats.matches>=6)
+  const tiersMissed = userTeam.board.target==='DEVELOP_YOUTH'?Number(!youthPlayed):Math.max(0, actualTier - targetTier);
   const lossMult = DIFFICULTY_MODIFIERS[state.difficulty ?? 'NORMAL'].boardLossMult;
   const primaryDelta = tiersMissed === 0 ? 15 : -12 * tiersMissed * lossMult;
 
@@ -949,7 +966,7 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
 
   if (userTeam.board.missedTargetsStreak >= 2 && userTeam.board.confidence < 25) {
     triggerSackingAndJobOffers(state, rng, 'Repeated missed board targets with low confidence led to dismissal.');
-  } else if (state.managerReputation >= 72) {
+  } else if (!state.sacked&&state.managerReputation >= 72) {
     const offerTeams = rng
       .shuffle(Object.values(state.teams).filter((t) => t.id !== state.userTeamId))
       .slice(0, rng.int(1, 3));
@@ -969,9 +986,12 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
     }
   }
 
+  endReview(state,userPos,champId)
   for(const t of Object.values(state.teams))for(const id of t.squadIds){
     const player=state.players[id]
-    if(player&&!player.isRetired)evolve(state,player,t)
+    if(player&&!player.isRetired){
+      evolve(state,player,t)
+    }
   }
   // Annual financial settlement (full net, growing upkeep/staff wages, brand/position revenues, 150 Cr dividend cap)
   const maxBrand = Math.max(1, ...Object.values(state.teams).map((tm) => tm.board.brandValueCr));
@@ -1021,6 +1041,7 @@ function closeSeason(state: GameState, rng: SeededRNG): SeasonCloseContext {
 function runOffSeasonProgression(state: GameState, rng: SeededRNG): string[] {
   processMonthlyDevelopment(state, rng);
   const retired = processOffSeasonProgression(state, rng);
+  if(retired.length)bulletin(state,'Retirement roundup',retired.length+' retire, including '+retired.slice(0,5).join(', ')+'.')
 
   // AI squads assign their own training; the user's plans are whatever the manager chose.
   for (const t of Object.values(state.teams)) {

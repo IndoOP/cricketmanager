@@ -10,6 +10,7 @@
 //                           hazard on run attempts; fielders save runs / overthrow; umpire errors and DRS.
 //   5. FLAVOUR            — shot played, wagon-wheel direction, speed, commentary.
 
+import {context,distribution,matchup,skills} from './intelligence'
 import {favouredShot,signature,historyEdge,lengthBand} from './individuality'
 import {
   BallOutcomeType,
@@ -47,9 +48,9 @@ export const STAT_MODEL = {
   oneBase: 0.289,
   twoBase: 0.062,
   // Phase multipliers: [powerplay, middle, death (>=5 wickets in hand), death (<5 in hand)]
-  phaseFour: [1.06, 0.83, 1.48, 1.26],
-  phaseSix: [0.98, 0.90, 2.25, 1.86],
-  phaseWk: [0.9, 0.89, 1.20],
+  phaseFour: [1.01, 0.77, 1.57, 1.36],
+  phaseSix: [0.93, 0.82, 2.35, 1.99],
+  phaseWk: [.98, .98, 1.30],
   phaseOne: [0.98, 1.12, 0.96],
   venuePow: 0.75,   // compresses the combined venue (batting-friendliness x boundary size) effect
   wideBase: 0.046,
@@ -105,9 +106,12 @@ export function phaseOf(over: number, totalOvers: number): PhaseInfo {
   return { isPowerplay, isDeath, ppOvers, deathStart, key: isDeath ? 'deathOvers' : isPowerplay ? 'powerplay' : 'middleOvers' };
 }
 
-export type BowlerPlan = 'NORMAL' | 'YORKERS' | 'SHORT' | 'INTO_PADS' | 'WIDE_LINE';
+export type BowlingOrders = {line?:'Auto'|'Stumps'|'Wide';length?:'Auto'|'Full'|'Good'|'Short'; aggression?:'Contain'|'Balanced'|'Attack'}
+export type BowlerPlan = 'SWING' | 'VARIATIONS' | 'NORMAL' | 'YORKERS' | 'SHORT' | 'INTO_PADS' | 'WIDE_LINE';
 
 export interface BallEnv {
+  orders?:BowlingOrders;
+  position?:number;
   trend?:number
   batCaptain?:number
   reviewBias?:number
@@ -149,6 +153,8 @@ export interface BallEnv {
 }
 
 export interface DeliveryResult {
+  expectedBat?:number
+  expectedCharge?:number
   missed?:boolean
   xRuns?:number
   xWickets?:number
@@ -225,6 +231,8 @@ export function avgRating(players: Player[], pick: (p: Player) => number): numbe
 // ---------------------------------------------------------------------------
 
 function approachMult(a: MatchApproach): { aggr: number; risk: number } {
+  if (a === 'ROTATE') return {aggr:.91,risk:.92};
+  if (a === 'ALL_OUT') return {aggr:1.42,risk:1.5};
   if (a === 'AGGRESSIVE') return { aggr: 1.15, risk: 1.16 };
   if (a === 'ANCHOR') return { aggr: 0.87, risk: 0.78 };
   return { aggr: 1, risk: 1 };
@@ -270,7 +278,7 @@ export function batterIntent(env: BallEnv): { aggr: number; risk: number; intent
   // Free hit: swing for the fences.
   if (env.freeHit) aggr *= 1.3;
 
-  const pattern=signature(env.striker)%5
+  const pattern=env.striker.statMatchup ? (env.striker.archetype==='FINISHER'?4:env.striker.archetype==='ANCHOR'?3:env.striker.archetype==='AGGRESSIVE'?0:1):signature(env.striker)%5
   const trait=[env.strikerBalls<10?.085:-.025,-.035,env.strikerDotStreak>=2?.105:-.015,env.strikerBalls<14?-.085:.025,ph.isDeath?.095:-.025][pattern]
   aggr*=1+trait+(env.trend??0)*.003
   risk*=1+trait*.45+(env.isPlayoff?clamp((67-env.striker.mental.bigMatch)*.003,-.085,.1):0)
@@ -419,7 +427,7 @@ interface ProbDetail extends Probs {
 
 const OUTCOMES: BallOutcomeType[] = ['DOT', 'ONE', 'TWO', 'THREE', 'FOUR', 'SIX', 'WIDE', 'NO_BALL', 'BYE', 'LEG_BYE', 'WICKET'];
 
-function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
+export function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
   const { striker, bowler, venue, cond } = env;
   const isSpin = isSpinStyle(bowler.bowlingStyle);
   const ph = phaseOf(env.over, env.totalOvers);
@@ -441,27 +449,34 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
   const moraleMod = (striker.morale - 50) * 0.05 - (bowler.morale - 50) * 0.05;
   const batFatigue = Math.max(0, striker.fatigue - 40) * 0.14 + Math.max(0, env.strikerBalls - 25) * 0.04 * (0.5 + cond.heatStress);
   const bowlFatigue = Math.max(0, bowler.fatigue - 40) * 0.16;
-  const ctxEdge = (formMod + moraleMod - batFatigue + bowlFatigue - tiredPts) / 20 + historyEdge(striker,bowler,env.nonStriker)+(env.trend??0)*.004; // + helps the batter
+  const duel=matchup(striker,bowler)
+  let ctxEdge = (formMod + moraleMod - batFatigue + bowlFatigue + tiredPts) / 20 + historyEdge(striker,bowler,env.nonStriker,duel.history)+(env.trend??0)*.004; // + helps the batter
 
   const sm = getStatMatchup(striker, isSpin);
   const bm = getStatBowlingMatchup(bowler, ph.key);
 
   // Batter side (relative to league average for this bowler type)
   const batEdge = (batSkill - 66) / 20;
-  const batWk = sm ? sm.wicketRel * STAT_MODEL.wicketCal : clamp(Math.exp(-batEdge * 0.44), 0.36, 2.35);
-  const batFour = sm ? sm.fourRel * STAT_MODEL.fourCal : 1;
-  const batSix = sm ? sm.sixRel * STAT_MODEL.sixCal : clamp(Math.exp(((striker.batting.power - 68) / 25) * 0.38), 0.72, 1.48);
-  const batRot = sm ? Math.pow(sm.rotRel, 0.8) * STAT_MODEL.rotCal : 1 + (striker.batting.timing - 65) * 0.005;
+  // Live splits include the same match context modelled here. Shrink them as they accumulate
+  // to prevent winning or losing streaks feeding their full effect into every future ball.
+  const liveBat=striker.battingProfile?.live[isSpin?'spin':'pace'].balls??0
+  const batWeight=1-.36*liveBat/(liveBat+130)
+  const liveBowl=bowler.bowlingProfile?.live[ph.key].balls??0
+  const bowlWeight=1-.55*liveBowl/(liveBowl+80)
+  const batWk = sm ? Math.pow(sm.wicketRel,batWeight) * STAT_MODEL.wicketCal : clamp(Math.exp(-batEdge * 0.44), 0.36, 2.35);
+  const batFour = sm ? Math.pow(sm.fourRel,batWeight) * STAT_MODEL.fourCal : 1;
+  const batSix = sm ? Math.pow(sm.sixRel,batWeight) * STAT_MODEL.sixCal : clamp(Math.exp(((striker.batting.power - 68) / 25) * 0.38), 0.72, 1.48);
+  const batRot = sm ? Math.pow(sm.rotRel, 0.8*batWeight) * STAT_MODEL.rotCal : 1 + (striker.batting.timing - 65) * 0.005;
   const batRun = sm ? 1 : clamp(Math.exp(batEdge * 0.22), 0.65, 1.55);
 
   // Bowler side (relative to league average for this phase)
   let bowlWk: number, bowlBoundary: number, bowlDot: number, bowlRun: number;
   if (bm) {
     const nrm = env.bowlNorm[ph.key];
-    bowlWk = Math.pow(bm.wicketRel / nrm.wk, 0.9);
-    bowlBoundary = Math.pow(bm.boundaryRel / nrm.bnd, 0.8);
-    bowlDot = bm.dotRel / nrm.dot;
-    bowlRun = Math.pow(bm.economyRel / nrm.econ, 0.3);
+    bowlWk = Math.pow(bm.wicketRel / nrm.wk, 0.9*bowlWeight);
+    bowlBoundary = Math.pow(bm.boundaryRel / nrm.bnd, 0.8*bowlWeight);
+    bowlDot = Math.pow(bm.dotRel / nrm.dot,bowlWeight);
+    bowlRun = Math.pow(bm.economyRel / nrm.econ, 0.3*bowlWeight);
   } else {
     const be = (bowlSkill - STAT_MODEL.bowlRef) / 20;
     bowlWk = Math.exp(be * 0.44);
@@ -498,7 +513,16 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
 
   // ---- delivery layer (mean-preserving) ----------------------------------
   const mix = deliveryMix(bowler, isSpin, ph, cond, intent, env.bowlerPlan ?? 'NORMAL');
-  const signatureBall=(signature(bowler)>>>6)%4
+  const orders=env.orders
+  const attack=orders?.aggression==='Attack'?1:orders?.aggression==='Contain'?-1:0
+  for(const m of mix){
+    if(env.bowlerPlan==='VARIATIONS'&&['SLOWER','VARIATION'].includes(m.type)) m.w*=2.7
+    if(env.bowlerPlan==='SWING'&&m.type==='FULL') m.w*=2.5
+    if(orders?.length==='Full'&&['FULL','FLIGHTED'].includes(m.type) ||
+       orders?.length==='Short'&&['SHORT','QUICKER'].includes(m.type) ||
+       orders?.length==='Good'&&['GOOD_LENGTH','STOCK_SPIN'].includes(m.type)) m.w*=1.9
+  }
+  const signatureBall=bowler.statBowlingMatchup?[bowler.bowling.accuracy,bowler.bowling.variations,bowler.bowling.speed,isSpin?bowler.bowling.spin:bowler.bowling.deathSkill].reduce((best,x,i,arr)=>x>arr[best]?i:best,0):(signature(bowler)>>>6)%4
   const preference=(isSpin?['STOCK_SPIN','VARIATION','QUICKER','FLIGHTED']:['GOOD_LENGTH','SLOWER','SHORT','YORKER'])[signatureBall]
   for(const choice of mix)if(choice.type===preference)choice.w*=1.65
   const wsum = mix.reduce((s, m) => s + m.w, 0);
@@ -521,7 +545,33 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
     idx = i;
   }
   const delivery = mix[idx].type;
-  const executed = rng.chance(probs[idx]);
+  const a=context(striker), o=context(bowler), b=a.bat, w=o.bowl
+  const phase=ph.isPowerplay?0:ph.isDeath?2:1
+  const fit=a.positions[(env.position??4)-1]??75
+  const phaseFit=o.phases[phase]-Math.max(...o.phases)
+  const variation=delivery==='SLOWER'||delivery==='VARIATION'
+  const handling=delivery==='SHORT'?b.shortBall:delivery.includes('YORKER')?b.yorker:
+    variation?b.selection:isSpin?b.vsSpin:ph.isPowerplay?b.newBall:b.technique
+  const execution=variation?(w.slower+w.disguise)/2:delivery.includes('YORKER')?w.yorker:w.accuracy
+  const special=variation&&o.traits.includes('Variation specialist')?4:0
+  const executed = rng.chance(clamp(probs[idx]+(execution-70+special)*.002,.22,.96))
+  const pressure=ph.isDeath||env.wickets>=6
+  const opening=env.strikerBalls<7
+  const trait=(opening?(a.traits.includes('Slow starter')?-4:a.traits.includes('Explosive starter')?4:0):0)
+    -(delivery==='SHORT'&&a.traits.includes('Short-ball vulnerability')?6:0)
+    -(opening&&o.traits.includes('Mystery spin')?5:0)
+    +(a.traits.includes('360 hitter')&&env.bowlerPlan==='WIDE_LINE'?7:0)
+  const surface=isSpin?cond.turn*(w.spin-b.vsSpin)-cond.dew*6:
+    cond.swing*(w.swing-b.swing)+cond.bounce*(w.speed-b.shortBall)*.4
+  const mental=(pressure?b.composure-w.composure+a.mind.determination-o.mind.determination:0)
+    +a.mind.tactical-o.mind.tactical+b.adaptability-w.adaptability
+  const edge=(fit-85)*.22-phaseFit*.42+(duel.edge-duel.history)*.23+
+    (handling-execution)*.19+trait-surface*.35+mental*.04+
+    (striker.physical.fitness-bowler.physical.fitness)*.08
+  ctxEdge+=clamp(edge/40,-.5,.5)
+  if(env.bowlerPlan==='SWING'&&!isSpin) ctxEdge+=.05-cond.swing*w.swing*.004
+  if(env.bowlerPlan==='YORKERS') ctxEdge+=clamp((72-w.yorker)/110,-.13,.2)
+  if(env.bowlerPlan==='VARIATIONS') ctxEdge+=clamp((70-w.disguise)/130,-.1,.16)
   const dfx = executed ? DELIVERY_FX[delivery].ok : DELIVERY_FX[delivery].miss;
   const dm = (k: keyof Fx): number => dfx[k] / mean[k];
 
@@ -539,7 +589,7 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
 
   // ---- probabilities -----------------------------------------------------
   const wideBase = Math.max(0.012, STAT_MODEL.wideBase - (bowler.bowling.accuracy - 60) * 0.0005) * (ph.isDeath ? 1.2 : ph.isPowerplay ? 1.05 : 0.9);
-  const wide = clamp(wideBase * cond.looseMult * dm('wide'), 0.006, 0.12);
+  const wide = clamp(wideBase * (orders?.line==='Wide'?1.55:orders?.line==='Stumps'?.8:1) * cond.looseMult * dm('wide'), 0.006, 0.12);
   const nb = clamp(Math.max(0.003, 0.008 - (bowler.bowling.accuracy - 60) * 0.00015) * cond.looseMult * dm('nb'), 0.001, 0.05);
   const keeperBye = clamp(1 + (75 - env.keeper.fielding.wicketkeeping) * 0.01, 0.6, 1.6);
   const bye = 0.004 * keeperBye;
@@ -547,31 +597,40 @@ function computeProbs(env: BallEnv, rng: SeededRNG): ProbDetail {
 
   const settle = settledness(env.strikerBalls);
   let wicket = STAT_MODEL.wicketBase * batWk * bowlWk * tagMods.batWk * tagMods.bowlWk * Math.exp(-ctxEdge * 0.44) * risk * phaseWk * settle * assist * moveMult * field.wk * leaderMult * dm('wk');
-  wicket *= 1 / angle;
-  wicket = env.freeHit ? 0 : clamp(wicket, 0.012, 0.2);
+  wicket *= (1+(1-bowlWeight)*.045)*(1+attack*.14)*(orders?.line==='Stumps'?1.08:orders?.line==='Wide'?.92:1) / angle;
+  // Bound the extreme tails when live splits and match form describe the same streak.
+  const experience=liveBat/(liveBat+100)
+  // A tailender under pressure can still survive. Compress only the compounded
+  // high-risk tail rather than suppressing differences at ordinary wicket rates.
+  if(wicket>.09)wicket=.09+(wicket-.09)*.5
+  const wicketFloor=.012+experience*.009
+  wicket = env.freeHit ? 0 : clamp(wicket,wicketFloor,.15);
 
-  const venueBat = Math.pow(venue.battingFriendly * boundaryMult, STAT_MODEL.venuePow);
+  // As observed splits replace imported priors, restore phase scoring after shrinkage.
+  const phaseCorrection=1+(1-bowlWeight)*(ph.isPowerplay?.005:ph.isDeath?.02:.15)
+  const venueBat = phaseCorrection*(1+attack*.085)*(orders?.line==='Wide'?1.06-w.accuracy*.0016:orders?.line==='Stumps'?1.04:1)*Math.pow(venue.battingFriendly * boundaryMult, STAT_MODEL.venuePow);
   const six = clamp(
     STAT_MODEL.sixBase * batSix * bowlBoundary * tagMods.batBoundary * tagMods.bowlBoundary * batRun * bowlRun * Math.exp(ctxEdge * 0.22) * Math.pow(aggr, 1.2) * phaseSix * venueBat * Math.pow(cond.batEase, 1.3) * field.six * dm('six') * lrCombo,
     0.006,
-    0.22
+    0.22-experience*.045
   );
   const four = clamp(
     STAT_MODEL.fourBase * batFour * bowlBoundary * tagMods.batBoundary * tagMods.bowlBoundary * batRun * bowlRun * Math.exp(ctxEdge * 0.22) * aggr * phaseFour * venueBat * cond.batEase * field.four * dm('four') * lrCombo * angle,
     0.03,
-    0.27
+    0.27-experience*.03
   );
   const three = 0.006;
-  const two = clamp((STAT_MODEL.twoBase + (striker.batting.running - 65) * 0.001) * field.two * Math.pow(aggr, 0.3), 0.035, 0.12);
-  const rotAdj = 1 / Math.max(0.5, Math.pow(aggr, 0.35)); // attacking batters rotate less, defending ones more
-  const one = clamp((signature(striker)%5===1?1.07:0.984)*STAT_MODEL.oneBase * batRot * tagMods.batRot * Math.pow(bowlDot, -0.75) * rotAdj * field.one * dm('one') * STAT_MODEL.phaseOne[ph.isPowerplay ? 0 : ph.isDeath ? 2 : 1], 0.18, 0.5);
+  const two = clamp((STAT_MODEL.twoBase + (striker.batting.running - 65) * 0.001) * clamp(1+(venue.boundarySizeMeters-65)*.009,.85,1.2) * field.two * Math.pow(aggr, 0.3), 0.035, 0.12);
+  const rotAdj = ((env.strikerApproachOverride??env.approach)==='ROTATE'?1.13:1) / Math.max(0.5, Math.pow(aggr, 0.35)); // attacking batters rotate less, defending ones more
+  const one = clamp((a.traits.includes('Gap finder')?1.07:a.traits.includes('Boundary dependent')?.93:1)*STAT_MODEL.oneBase * batRot * tagMods.batRot * Math.pow(bowlDot, -0.75) * rotAdj * field.one * dm('one') * STAT_MODEL.phaseOne[ph.isPowerplay ? 0 : ph.isDeath ? 2 : 1], 0.18, 0.5);
 
   const sum = wide + nb + bye + legBye + wicket + six + four + three + two + one;
   const dot = Math.max(0.1, 1 - sum);
+  const weights=distribution([dot, one, two, three, four, six, wide, nb, bye, legBye, wicket])
   return {
     outcomes: OUTCOMES,
-    weights: [dot, one, two, three, four, six, wide, nb, bye, legBye, wicket],
-    wicketChance: wicket,
+    weights,
+    wicketChance: weights[10],
     delivery,
     executed,
     intent,
@@ -619,7 +678,7 @@ function pickFielder(pool: Player[], rng: SeededRNG): Player {
 
 function dropChance(kind: CaughtKind, f: Player, cond: LiveConditions): number {
   const base: Record<CaughtKind, number> = { BEHIND: 0.05, SLIP: 0.13, RING: 0.06, DEEP: 0.12, BOWLER: 0.15 };
-  const skill = kind === 'BEHIND' ? f.fielding.wicketkeeping - 10 : f.fielding.catching;
+  const skill = kind === 'BEHIND' ? skills(f).field.stumping - 10 : (f.fielding.catching*3+skills(f).field.reflexes)/4;
   return clamp((base[kind] - (skill - 65) * 0.003) * cond.dropMult, 0.02, 0.3);
 }
 
@@ -730,12 +789,14 @@ export function simulateDelivery(env: BallEnv, rng: SeededRNG): DeliveryResult {
   let fieldLeft = env.fieldReviewsLeft;
   let overthrows = 0;
 
+  const expectedBat=p.weights[1]+2*p.weights[2]+3*p.weights[3]+4*p.weights[4]+6*p.weights[5]
   const base = (extra: Partial<DeliveryResult>): DeliveryResult => ({
     delivery:p.delivery,
     missed:!p.executed,
     length:lengthBand(p.delivery,p.executed),
-    xRuns:p.weights.reduce((v,w,i)=>v+w*[0,1,2,3,4,6,1,1,1,1,0][i],0)/p.weights.reduce((x,y)=>x+y,0),
-    xWickets:p.wicketChance/p.weights.reduce((x,y)=>x+y,0),
+    expectedBat,expectedCharge:expectedBat+p.weights[6]+p.weights[7],
+    xRuns:p.weights.reduce((v,w,i)=>v+w*[0,1,2,3,4,6,1,1,1,1,0][i],0),
+    xWickets:p.wicketChance,
     speedKph,
     intent: p.intent,
     outcome,
@@ -841,7 +902,7 @@ export function simulateDelivery(env: BallEnv, rng: SeededRNG): DeliveryResult {
   else if (outcome === 'SIX') runsBatter = 6;
 
   const groundQ = avgRating(env.fielders, (f) => f.fielding.ground);
-  const throwQ = avgRating(env.fielders, (f) => f.fielding.throwing);
+  const throwQ = avgRating(env.fielders, (f) => f.fielding.throwing*.8+(f.fielding.throwing+f.physical.stamina)*.1);
 
   if (outcome === 'FOUR') {
     // Sliding stop on the rope.

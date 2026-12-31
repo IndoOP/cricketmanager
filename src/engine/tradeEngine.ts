@@ -1,6 +1,7 @@
 // AI trade & squad-hole engine for IPL Manager.
 // Pure TypeScript — zero UI imports. Seeded RNG throughout so trade offers are reproducible.
 
+import {bulletin} from './career'
 import {
   GameState,
   Player,
@@ -452,6 +453,7 @@ export function executeTrade(
       kind: dealKind(offeredIdsUnique, requestedIdsUnique),
     });
   }
+  bulletin(state,fromTeam.shortName+' and '+toTeam.shortName+' complete a trade',[...offeredIdsUnique,...requestedIdsUnique].map(id=>state.players[id].name+' to '+state.teams[state.players[id].contract.teamId!].shortName).join(' · '))
   gameEvents.emit('TRADE_COMPLETED', { fromTeamId, toTeamId });
 
   return { ok: true, reason: `Trade completed between ${fromTeam.shortName} and ${toTeam.shortName}.` };

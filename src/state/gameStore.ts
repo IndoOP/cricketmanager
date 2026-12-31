@@ -1,3 +1,5 @@
+import {acceptJob} from '../engine/director'
+import {bulletin} from '../engine/career'
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import type { SimWorkerResponse } from './simWorker';
@@ -377,7 +379,7 @@ export const useGameStore = create<GameStore>()(
         return;
       }
       const res = advanceSingleDay(draft, false, true);
-      if (draft.offSeason) break;
+      if (draft.offSeason||draft.sacked) break;
       if (res.pendingUserMatchFixtureId) {
         pendingId = res.pendingUserMatchFixtureId;
         break;
@@ -594,7 +596,10 @@ export const useGameStore = create<GameStore>()(
       return;
     }
     mutateGame(get, set, (draft) => {
-      draft.teams[draft.userTeamId].captainId = playerId;
+      const team=draft.teams[draft.userTeamId]
+      if(!team.squadIds.includes(playerId)||team.captainId===playerId)return
+      team.captainId=playerId
+      bulletin(draft,team.name+' appoint captain',draft.players[playerId].name+' will lead the side.')
     });
   },
 
@@ -913,6 +918,8 @@ export const useGameStore = create<GameStore>()(
       const msg = draft.inbox.find((m) => m.id === msgId);
       const opt = msg?.pressOptions?.find((o) => o.id === optionId);
       if (!msg || !opt || msg.selectedPressOptionId) return;
+      draft.managerReputation=Math.min(100,Math.max(0,(draft.managerReputation??50)+Math.max(-2,Math.min(2,(opt.confidenceDelta+opt.fanMoodDelta)/3))))
+      bulletin(draft,'Press conference · '+draft.teams[draft.userTeamId].shortName,opt.label)
       msg.selectedPressOptionId = optionId;
       msg.actionRequired = false;
       msg.isRead = true;
@@ -957,13 +964,13 @@ export const useGameStore = create<GameStore>()(
   },
 
   switchUserClub: (newTeamId) => {
+    if(get().liveMatch&&!get().liveMatch?.finishedResult)return
     mutateGame(get, set, (draft) => {
-      draft.teams[draft.userTeamId].isUserControlled = false;
-      draft.userTeamId = newTeamId;
-      draft.teams[newTeamId].isUserControlled = true;
-      draft.saveName = `${draft.teams[newTeamId].shortName} Career`;
+      acceptJob(draft,newTeamId)
     });
-    set({ toast: 'Accepted new franchise offer!' });
+    if(get().game?.userTeamId!==newTeamId){set({toast:'Offer unavailable. Finish any active match, auction or off-season first.'});return}
+    set({activeTab:'DASHBOARD',activeMatchFixtureId:null,liveMatch:null,selectedPlayerId:null,toast:'Accepted new franchise offer!'})
+    persistSaveSlot(get().game!).catch(()=>{});
   },
 
   applyCustomPlayerToGame: (player) => {

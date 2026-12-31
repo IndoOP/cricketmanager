@@ -1,3 +1,5 @@
+import {graduate} from './pathways'
+import {profile} from './intelligence'
 import { GameState, Player } from './types';
 import { SeededRNG } from './rng';
 import { DIFFICULTY_MODIFIERS, getBattingRating, getBowlingRating, getPlayerOverall, recomputePurse } from './playerUtils';
@@ -5,6 +7,32 @@ import { ensureRatingLayers } from './ratingLayers';
 import { generatePlayer } from '../data/playerGenerator';
 import { gameEvents } from './eventBus';
 import { MAX_OVERSEAS, MAX_SQUAD_SIZE } from './auctionEngine';
+
+// Five-point bands keep a fully scouted player's ceiling private.
+function potentialBand(value:number){
+  const centre=Math.round(value/5)*5
+  return {potMin:Math.max(0,centre-3),potMax:Math.min(100,centre+3)}
+}
+function regionalBonus(region:string,p:Player){
+ if(p.isOverseas)return region==='OVERSEAS'?5:0
+ const origin=p.development?.origin??''
+ const zone=/mumbai|gujarat|goa/i.test(origin)?'WEST':/bengal|odisha|assam/i.test(origin)?'EAST':
+ /delhi|punjab|haryana/i.test(origin)?'NORTH':/kerala|karnataka|tamil/i.test(origin)?'SOUTH':''
+ return zone?Number(region==='INDIA_'+zone)*5:region==='OVERSEAS'?0:2
+}
+
+export function scoutSummary(s:GameState,p:Player){
+ const k=getKnownRatings(s,p.id)
+ const value=Math.max(p.basePriceCr,Math.exp((k.ovrMid-65)/7)*(p.age<25?1.2:1))
+ const brief=k.displayOvr+' OVR / potential '+k.potMin+'-'+k.potMax+' / '+k.knowledge+'% known / ~'+value.toFixed(1)+' Cr'
+ if(k.knowledge<25)return brief+' / Scout further'
+ const c=profile(p)
+ const fields=p.role.endsWith('BOWLER')?c.bowl:c.bat
+ const grades=Object.entries(fields).filter(([name])=>!['spin','seam','speed','swing'].includes(name)|| (c.spin?name==='spin':name!=='spin'))
+   .map(([name,v])=>({name,v:v+stableNormal(p.id+name)*(100-k.knowledge)*.12})).sort((a,b)=>b.v-a.v)
+ const weak=grades[grades.length-1].name
+ return brief+' / '+[c.primary,...c.secondary].slice(0,2).map(r=>r[0]).join(', ')+' / Strong: '+grades[0].name+' / Work on '+weak+' in training'
+}
 
 export function stableHash(input: string): number {
   let h = 2166136261 >>> 0;
@@ -76,8 +104,7 @@ export function getKnownRatings(state: GameState, playerId: string): KnownRating
       ovrMin: trueOvr,
       ovrMax: trueOvr,
       ovrMid: trueOvr,
-      potMin: truePot,
-      potMax: truePot,
+      ...potentialBand(truePot),
       batMin: trueBat,
       batMax: trueBat,
       bowlMin: trueBowl,
@@ -95,13 +122,13 @@ export function getKnownRatings(state: GameState, playerId: string): KnownRating
 
   const biasOvr = stableNormal(`${scoutId}:${playerId}`) * 10 * (1 - judging / 150) * errMult;
   const mid = Math.max(35, Math.min(96, Math.round(trueOvr + biasOvr * (1 - k))));
-  const half = Math.max(1, Math.round(9 * (1 - k) * errMult) + 1);
+  const half = Math.max(1, Math.round((14-judging*.07) * (1 - k) * errMult) + 1);
   const ovrMin = Math.max(35, mid - half);
   const ovrMax = Math.min(98, mid + half);
 
   const biasPot = stableNormal(`${scoutId}:pot:${playerId}`) * 10 * (1 - judgingPot / 150) * errMult;
   const potMid = Math.max(40, Math.min(98, Math.round(truePot + biasPot * (1 - k))));
-  const potHalf = Math.max(1, Math.round(11 * (1 - k) * errMult) + 1);
+  const potHalf = Math.max(3, Math.round((17-judgingPot*.08) * (1 - k) * errMult) + 1);
 
   const batMid = Math.max(25, Math.min(96, Math.round(trueBat + biasOvr * (1 - k))));
   const bowlMid = Math.max(25, Math.min(96, Math.round(trueBowl + biasOvr * (1 - k))));
@@ -136,7 +163,8 @@ export function queueScoutTarget(state: GameState, playerId: string): { ok: bool
   if (userTeam.scouts.some((s) => s.targetPlayerIds?.includes(playerId))) {
     return { ok: true, message: `${player.name} is already in your scouting queue.` };
   }
-  const scouts = [...userTeam.scouts].sort((a, b) => b.judgingAbility - a.judgingAbility);
+  const suitability=(s:typeof userTeam.scouts[number])=>s.judgingAbility*.65+s.judgingPotential*.35+regionalBonus(s.region,player)*2
+  const scouts = [...userTeam.scouts].sort((a, b) => suitability(b)-suitability(a));
   if (scouts.length === 0) return { ok: false, message: 'No scouts available.' };
 
   let chosen = scouts.find((s) => (s.targetPlayerIds?.length ?? 0) < 2);
@@ -145,7 +173,7 @@ export function queueScoutTarget(state: GameState, playerId: string): { ok: bool
     chosen.targetPlayerIds = (chosen.targetPlayerIds ?? []).slice(1);
   }
   chosen.targetPlayerIds = [...(chosen.targetPlayerIds ?? []), playerId];
-  return { ok: true, message: `${chosen.name} assigned to scout ${player.name} (+15-30%/day).` };
+  return { ok: true, message: `${chosen.name} assigned to scout ${player.name} (15-30% per day).` };
 }
 
 export function getTradePlayerValue(p: Player): number {
@@ -173,7 +201,7 @@ export function processDailyScouting(state: GameState, rng: SeededRNG): void {
       const existing = state.scoutReports[pid];
       const currentKnowledge = existing?.knowledgeLevel ?? 0;
       if (currentKnowledge >= 100) continue;
-      const gain = Math.round(15 + Math.max(0, Math.min(1, (scout.judgingAbility - 50) / 50)) * 15);
+      const gain = Math.min(30,Math.round(regionalBonus(scout.region,target) + 15 + Math.max(0, Math.min(1, (scout.judgingAbility - 50) / 50)) * 15));
       const newKnowledge = Math.min(100, currentKnowledge + gain);
       state.scoutReports[pid] = buildScoutReport(state, scout.id, scout.judgingAbility, scout.judgingPotential, target, newKnowledge);
       if (newKnowledge < 100) remainingTargets.push(pid);
@@ -197,7 +225,7 @@ export function processDailyScouting(state: GameState, rng: SeededRNG): void {
       const currentKnowledge = existing?.knowledgeLevel ?? 0;
       if (currentKnowledge >= 100) continue;
 
-      const gain = Math.round(8 + (scout.judgingAbility - 60) * 0.25);
+      const gain = Math.max(1,regionalBonus(scout.region,target)+Math.round(8 + (scout.judgingAbility - 60) * 0.25));
       const newKnowledge = Math.min(100, currentKnowledge + gain);
       state.scoutReports[target.id] = buildScoutReport(state, scout.id, scout.judgingAbility, scout.judgingPotential, target, newKnowledge);
     }
@@ -218,22 +246,22 @@ function buildScoutReport(
   const k = newKnowledge / 100;
   const biasOvr = stableNormal(`${scoutId}:${target.id}`) * 10 * (1 - judgingAbility / 150) * errMult;
   const midOvr = Math.max(35, Math.min(96, Math.round(trueOvr + biasOvr * (1 - k))));
-  const spreadOvr = newKnowledge >= 100 ? 0 : Math.max(1, Math.round(9 * (1 - k) * errMult) + 1);
+  const spreadOvr = newKnowledge >= 100 ? 0 : Math.max(1, Math.round((14-judgingAbility*.07) * (1 - k) * errMult) + 1);
 
   const biasPot = stableNormal(`${scoutId}:pot:${target.id}`) * 10 * (1 - judgingPotential / 150) * errMult;
   const midPot = Math.max(40, Math.min(98, Math.round(truePot + biasPot * (1 - k))));
-  const spreadPot = newKnowledge >= 100 ? 0 : Math.max(1, Math.round(11 * (1 - k) * errMult) + 1);
+  const spreadPot = Math.max(3, Math.round((17-judgingPotential*.08) * (1 - k) * errMult) + 1);
 
   return {
     playerId: target.id,
     knowledgeLevel: newKnowledge,
     estimatedOverallMin: Math.max(35, midOvr - spreadOvr),
     estimatedOverallMax: Math.min(98, midOvr + spreadOvr),
-    estimatedPotentialMin: Math.max(40, midPot - spreadPot),
-    estimatedPotentialMax: Math.min(99, midPot + spreadPot),
+    estimatedPotentialMin: k===1?potentialBand(truePot).potMin:Math.max(40, midPot - spreadPot),
+    estimatedPotentialMax: k===1?potentialBand(truePot).potMax:Math.min(99, midPot + spreadPot),
     lastUpdatedDay: state.clock.day,
     notes:
-      truePot >= 84
+      midPot >= 84
         ? 'High-ceiling prospect with strong IPL potential.'
         : trueOvr >= 74
         ? 'Ready-made squad contributor.'
@@ -257,6 +285,7 @@ export function generateYouthIntake(state: GameState, rng: SeededRNG, count = 20
     });
     const basePot = Math.max(55, Math.min(85, Math.round(rng.normal(70, 8))));
     player.hidden.potential = i === 0 && hasEliteProspect ? rng.int(88, 94) : Math.max(getPlayerOverall(player), basePot);
+    graduate(player);
     ensureRatingLayers(player);
     state.players[pid] = player;
     state.domesticPoolIds.push(pid);

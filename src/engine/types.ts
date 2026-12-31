@@ -320,7 +320,19 @@ export interface PlayerSeasonHistoryEntry {
 
 export type Duel = [balls:number,runs:number,outs:number]
 export type Performance = [balls:number,runs:number,wickets:number,dots:number,boundaries:number,xRuns:number,xWickets:number]
+export type BowlingAssignment='Powerplay'|'Middle'|'Death'
 export interface Player {
+  room?:{club:string;opportunity:number;role:number;trust:number;benched:number;misused:number;lastTalk?:number;concern?:string}
+  rotation?:{balls:number;turned:number}
+  pathway?: {
+    curve?: 'Early'|'Steady'|'Late'|'Plateau'
+    domesticTeam?:string
+    battingGames?:number
+    bowlingGoal?:BowlingAssignment
+    bowlingWeeks?:number
+    bowlingGames?:number
+    trained?:Partial<Record<BowlingAssignment,boolean>>
+  }
   duels?: Record<string,Duel>
   pairs?: Record<string,number>
   splits?: Record<string,Performance>
@@ -469,7 +481,7 @@ export interface ScoutReport {
   notes: string;
 }
 
-export type MatchApproach = 'AGGRESSIVE' | 'BALANCED' | 'ANCHOR';
+export type MatchApproach = 'ROTATE' | 'ALL_OUT' | 'AGGRESSIVE' | 'BALANCED' | 'ANCHOR';
 export type FieldPreset = 'ATTACKING' | 'BALANCED' | 'DEFENSIVE' | 'DEATH_CONTAIN';
 
 export type BatterPlanRole = 'ANCHOR' | 'ATTACKER' | 'FINISHER' | 'SPIN_HITTER' | 'PP_ENFORCER';
@@ -507,6 +519,8 @@ export type TrainingFocus =
   | 'POWER_HITTING'
   | 'POWERPLAY_BATTING'
   | 'DEATH_BATTING'
+  | 'STRIKE_ROTATION'
+  | 'CHANGE_OF_PACE'
   | 'SPIN_HITTING'
   | 'BOWLING_ACCURACY'
   | 'BOWLING_PACE_SEAM'
@@ -634,6 +648,11 @@ export interface WagonWheelPoint {
 }
 
 export interface BallEvent {
+  battingOrder?:MatchApproach
+  bowlingOrder?:string
+  pressure?:boolean
+  expectedBat?:number
+  expectedCharge?:number
   xRuns?:number
   xWickets?:number
   missed?:boolean
@@ -1136,7 +1155,14 @@ export interface GameClock {
 
 export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
 
+export interface ManagerYear {
+  season:number; club:string; games:number; won:number; lost:number; title?:boolean; position?:number
+  target:BoardExpectation['target']; tactics:Record<string,Performance>
+}
 export interface GameState {
+  manager?:{expires:number;since:number;appointments:number;renewal?:number;years:ManagerYear[];quiet?:boolean;dismissals:number}
+  
+  alumni?:{id:string;season:number;job:'SCOUT'|'BATTING_COACH'|'BOWLING_COACH';rating:number;hiredBy?:string}[]
   careerMode?: 'CLASSIC' | 'LEGACY' | 'TIMELINE';
   marketHistory?: {year:number; type:string; sales:[string,string,number,number][]; power:[string,number][]}[]
 

@@ -1,3 +1,4 @@
+import {trainingWeek} from './pathways'
 import type { GameState, Team, Player, Staff } from './types';
 import { signature, identity } from './individuality';
 import { addModifier } from './ratingLayers';
@@ -12,22 +13,8 @@ export function weekly(s: GameState) {
   for (const t of Object.values(s.teams)) {
     for (const id of t.squadIds) {
       const p = s.players[id],
-        d = p.development;
-      if (!d?.goal || p.injury || p.absence) continue;
-      d.weeks = (d.weeks ?? 0) + 1;
-      const coach = t.staff.find((x) => x.role === 'BATTING_COACH')?.rating ?? 60;
-      if (d.weeks >= (coach >= 80 ? 5 : 6)) {
-        d.preferred ??= p.role;
-        p.role = d.goal;
-        delete d.goal;
-        delete d.weeks;
-        if (t.isUserControlled)
-          bulletin(
-            s,
-            p.name + ' completes retraining',
-            p.role.replaceAll('_', ' ') + ' is now available as his primary role.',
-          );
-      }
+        d = trainingWeek(p,t);
+      if(d&&t.isUserControlled)bulletin(s,p.name+' completes retraining',d+' is now familiar.')
     }
   }
 }
@@ -68,11 +55,11 @@ export function evolve(s: GameState, p: Player, t: Team) {
   if (d.event) {
     const key = isBowlerOption(p) ? 'bowling.accuracy' : 'batting.timing';
     addModifier(p, key, decline ? -3 : 2);
-    if (t.isUserControlled)
+    if (t.isUserControlled||breakout)
       bulletin(
         s,
         p.name + ' · ' + d.event,
-        stats.runs + ' runs and ' + stats.wickets + ' wickets. Potential change ' + d.change + '.',
+        stats.runs + ' runs and ' + stats.wickets + ' wickets for ' + t.shortName + '.',
       );
   }
   if (p.isUncapped && (stats.runs >= 360 || stats.wickets >= 16)) {

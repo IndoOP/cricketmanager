@@ -408,7 +408,16 @@ describe('Results, win probability and reports', () => {
       const input = makeInput(seed);
       const teams = { [input.homeTeam.id]: input.homeTeam, [input.awayTeam.id]: input.awayTeam };
       let live = initLiveMatch(input);
-      while (live.currentInnings === 1 && !live.finishedResult) live = stepLiveBall(live, teams, input.players, input.venue, '');
+      // Reserve one side for the human instead of relying on one AI declining its swap.
+      const human = input.homeTeam.id;
+      while (live.currentInnings === 1 && !live.finishedResult) {
+        if (live.awaitingBatterSelection) selectNextLiveBatter(live);
+        if (live.awaitingBowlerSelection) {
+          live.innings1.currentBowlerId = getEligibleLiveBowlers(live)[0];
+          live.awaitingBowlerSelection = false;
+        }
+        live = stepLiveBall(live, teams, input.players, input.venue, human);
+      }
       const inn2 = live.innings2;
       if (!inn2 || live.finishedResult) continue;
       const used = Object.keys(live.impact);
@@ -416,6 +425,7 @@ describe('Results, win probability and reports', () => {
       const aiId = used[0];
       const userId = aiId === inn2.battingTeamId ? inn2.bowlingTeamId : inn2.battingTeamId;
       expect(inn2.impactPlayerUsedId).toBeDefined(); // the innings DOES carry an impact sub: the AI's
+      expect(userId).toBe(human);
       expect(hasUsedImpact(live, userId)).toBe(false);
 
       const team = teams[userId];

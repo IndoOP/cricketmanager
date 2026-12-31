@@ -61,7 +61,7 @@ self.onmessage = (e: MessageEvent<SimWorkerRequest>) => {
         });
       }
       const res = advanceSingleDay(draft, false, true);
-      if (draft.offSeason) break;
+      if (draft.offSeason||draft.sacked) break;
       if (res.pendingUserMatchFixtureId) {
         pending = res.pendingUserMatchFixtureId;
         break;
