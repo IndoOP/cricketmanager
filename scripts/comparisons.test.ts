@@ -38,8 +38,9 @@ function paired(label:string,left:Partial<BallEnv>,right:Partial<BallEnv>,metric
  expect(direction*diff).toBeGreaterThan(1.96*se)
 }
 it('pairs 3000 identical delivery seeds per comparison',()=>{
- const finisher:Player={...opener,role:'FINISHER'}
- paired('Opening: opener / finisher',{},{striker:finisher},'wickets',-1)
+ const specialist={...opener,name:'Comparison batter'}
+ const finisher:Player={...specialist,role:'FINISHER'}
+ paired('Opening: opener / finisher',{striker:specialist},{striker:finisher},'wickets',-1)
  paired('Spin: powerplay / middle',{bowler:spin},{bowler:spin,over:10,cond:liveConditions(game,1,10)},'runs',1)
  const surface=(dryness:number,pace:number)=>liveConditions({...game,pitch:{...game.pitch,dryness,pace}},1,10)
  paired('Spin: flat / turning',{bowler:spin,over:10,cond:surface(.25,.85)},{bowler:spin,over:10,cond:surface(.95,.4)},'wickets',-1)

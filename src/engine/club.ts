@@ -1,3 +1,4 @@
+import { coversOpening } from './intelligence';
 import { SeededRNG } from './rng';
 import type { GameState, Player, Team, MatchResult } from './types';
 import { getPlayerOverall as rating, isBowlerOption, recomputePurse } from './playerUtils';
@@ -58,16 +59,7 @@ export function needs(players: Player[]) {
   const count = (fn: (p: Player) => boolean) => players.filter(fn).length;
   const pace = (p: Player) => p.role.includes('PACE');
   return {
-    openers: Math.max(
-      0,
-      2 -
-        count(
-          (p) =>
-            p.role === 'OPENER' ||
-            p.role === 'TOP_ORDER' ||
-            (p.role === 'WICKETKEEPER' && p.batting.timing >= 72 && p.batting.vsPace >= 70),
-        ),
-    ),
+    openers: Math.max(0, 2 - count(coversOpening)),
     keeper: Math.max(0, 2 - count((p) => p.role === 'WICKETKEEPER')),
     finisher: Math.max(0, 1 - count((p) => p.role === 'FINISHER' || p.archetype === 'FINISHER')),
     death: Math.max(0, 1 - count((p) => isBowlerOption(p) && p.bowling.deathSkill >= 68)),

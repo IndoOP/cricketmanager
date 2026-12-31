@@ -1,0 +1,11 @@
+Batting position data
+
+Contains information from Cricsheet (https://cricsheet.org/), made available under the Open Data Commons Attribution License (ODC-By) 1.0.
+https://opendatacommons.org/licenses/by/1-0/
+
+Source archives
+https://cricsheet.org/downloads/ipl_json.zip
+https://cricsheet.org/downloads/t20s_male_json.zip
+https://cricsheet.org/downloads/bbl_json.zip
+
+The game derives its own batting-position scores from these match files. Cricsheet does not assign or endorse these scores.

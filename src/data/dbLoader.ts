@@ -1,3 +1,5 @@
+import {context} from '../engine/intelligence'
+import {getBattingRating} from '../engine/playerUtils'
 import {preference} from '../engine/recruitment'
 import teamsRaw from './teams.json';
 import venuesRaw from './venues.json';
@@ -384,32 +386,28 @@ export function autoPickPlayingXI(team: Team, players: Record<string, Player>, p
     addPlayer(b);
   }
 
-  // 3. Ensure at least 2 Openers/Top Order
-  for (const p of available.filter((x) => x.role === 'OPENER' || x.role === 'TOP_ORDER')) {
-    if (picked.filter((x) => x.role === 'OPENER' || x.role === 'TOP_ORDER').length >= 3) break;
-    addPlayer(p);
+  // Keepers and all-rounders can cover the top order without changing their fielding roles.
+  const fits = new Map(available.map(p => [p, context(p).positions]));
+  for (let slot = 0; slot < 3; slot++) {
+    const eligible = (p: Player) => fits.get(p)![slot] >= 78 && getBattingRating(p) >= 60;
+    const needed = slot < 2 ? slot + 1 : 3;
+    const covered = picked.filter(p => eligible(p) || (slot === 2 && fits.get(p)![0] >= 78));
+    if (covered.length < needed) addPlayer(available.find(p => canPick(p) && eligible(p)));
   }
-
-  // 4. Fill remaining up to 11 by highest OVR
   for (const p of available) {
     if (picked.length >= 11) break;
     addPlayer(p);
   }
 
-  const orderWeight = (role: PlayerRole): number => {
-    switch (role) {
-      case 'OPENER': return 1;
-      case 'TOP_ORDER': return 2;
-      case 'MIDDLE_ORDER': return 3;
-      case 'WICKETKEEPER': return 4;
-      case 'ALL_ROUNDER_PACE':
-      case 'ALL_ROUNDER_SPIN': return 5;
-      case 'FINISHER': return 6;
-      case 'SPIN_BOWLER': return 7;
-      case 'PACE_BOWLER': return 8;
+  // Choose each slot from the remaining XI. Comfort alone cannot promote a weak tailender.
+  for (let i = 0; i < picked.length; i++) {
+    const value = (p: Player) => fits.get(p)![i] * .65 + getBattingRating(p) + (p.form - 50) * .06;
+    let best = i;
+    for (let j = i + 1; j < picked.length; j++) {
+      if (value(picked[j]) > value(picked[best])) best = j;
     }
-  };
-  picked.sort((a, b) => orderWeight(a.role) - orderWeight(b.role));
+    [picked[i], picked[best]] = [picked[best], picked[i]];
+  }
 
   const pickedIds = new Set(picked.map((p) => p.id));
   const impactSubs = available.filter((p) => !pickedIds.has(p.id)&&(!p.isOverseas||overseasCount<4)).slice(0, 4).map((p) => p.id);

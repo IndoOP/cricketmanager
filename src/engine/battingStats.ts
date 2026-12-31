@@ -102,11 +102,13 @@ function effectiveRates(split: BattingSplit, live: LiveBattingSplit, prior: Rate
 }
 
 function toRel(r: RateSet & { balls: number }, league: RateSet): MatchupRel {
+  // Bound serialized precision of derived ratios while retaining the original ball counts.
+  const ratio = (value: number, lo: number, hi: number) => Number(clamp(value, lo, hi).toFixed(6));
   return {
-    wicketRel: clamp(r.wicket / league.wicket, 0.35, 2.4),
-    fourRel: clamp(r.four / league.four, 0.4, 2.2),
-    sixRel: clamp(r.six / league.six, 0.25, 3.2),
-    rotRel: clamp(r.rot / league.rot, 0.7, 1.35),
+    wicketRel: ratio(r.wicket / league.wicket, 0.35, 2.4),
+    fourRel: ratio(r.four / league.four, 0.4, 2.2),
+    sixRel: ratio(r.six / league.six, 0.25, 3.2),
+    rotRel: ratio(r.rot / league.rot, 0.7, 1.35),
     ballsSample: r.balls,
   };
 }

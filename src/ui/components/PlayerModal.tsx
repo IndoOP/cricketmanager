@@ -253,6 +253,9 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
         <details className="p-4 text-xs text-slate-300">
           <summary className="cursor-pointer font-bold text-rose-400">{intel.primary[0]} / Roles and technique</summary>
           <p className="my-2">{intel.secondary.map(([role])=>role).join(' / ')}</p><p>{intel.traits.join(' / ')}</p>
+          <p className="my-2 text-slate-400">Batting comfort by position · {intel.positionSample
+            ? `${intel.positionSample} T20 innings from Cricsheet plus player attributes`
+            : 'Estimated from role and attributes'}. Both opening slots share a rating. Comfort measures familiarity, separate from batting ability.</p>
           {Object.entries({Positions:Object.fromEntries(intel.positions.map((v,i)=>[i+1,v])),Bowling:{Powerplay:intel.phases[0],Middle:intel.phases[1],Death:intel.phases[2]},Roles:intel.roles,Batting:intel.bat,Delivery:intel.bowl,Fielding:intel.field,Mental:intel.mind}).map(([title,group])=>
             <div key={title}><h4 className="my-2 font-bold">{title}</h4><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {Object.entries(group).map(([k,v])=><div key={k} className="capitalize">{k.replace(/([a-z])([A-Z])/g,'$1 $2')} {v}<ProgressBar value={Number(v)} tone="crimson"/></div>)}

@@ -1,3 +1,4 @@
+import history from '../data/battingPositions.json'
 import {progress,inRole,phases as assignments} from './pathways'
 import type { Player } from './types'
 
@@ -25,15 +26,39 @@ export function skills(p:Player) {
       tactical:mean(m.leadership,m.composure,m.consistency),adaptability},spin
   }
 }
+// Cricsheet (ODC-By). Each row holds innings count, shared opening fit, then Nos. 3–11.
+const records: Record<string, number[]> = history
+// Auction scans visit the same squad repeatedly. Read the opening column directly.
+export function coversOpening(p:Player) {
+  const row=records[p.name]
+  if(p.role==='OPENER')return true
+  if(row?.[0]>=10)return row[1]>=80
+  return p.role==='TOP_ORDER'||(p.role==='WICKETKEEPER'&&p.archetype!=='FINISHER'&&
+    p.batting.timing>=72&&p.batting.vsPace>=70)
+}
 export function context(p:Player) {
   const s=skills(p), {bat:b,bowl:w,spin}=s
   const finish=/dhoni/i.test(p.name)||p.role==='FINISHER'||p.archetype==='FINISHER'
-  const slot=p.role==='OPENER'?1:p.role==='TOP_ORDER'?3:finish?6:p.role.endsWith('BOWLER')?10:
-    p.role.startsWith('ALL')?7:4
+  const record=Object.hasOwn(records,p.name) ? records[p.name] : undefined
+  const sample=record?.[0]??0
+  const confidence=Math.min(.92,sample/(sample+6))
+  const specialist=p.role.endsWith('BOWLER')
+  const allRound=p.role.startsWith('ALL')
+  const slot=p.role==='OPENER'?1:p.role==='TOP_ORDER'?3:specialist?10:finish?6:
+    allRound?(b.selection<55?8:b.selection>=75?5:7):
+    p.role==='WICKETKEEPER'&&coversOpening(p)?3:4
+  const lower=specialist||finish||(allRound&&(!record||sample<12))||!!record&&Math.max(...record.slice(6))>=75
   const positions=Array.from({length:11},(_,i)=>{
-    const distance=Math.max(0,Math.abs(i+1-slot)-(slot===3?0:1))
+    const distance=Math.max(0,Math.abs(Math.max(2,i+1)-slot)-(slot===3?0:1))
     const fit=i<2?b.newBall:i<5?mean(b.rotation,b.vsSpin):i<8?mean(b.boundary,b.composure):100-b.timing/3
-    const base=score(64+fit*.4-distance*(16-b.adaptability*.05))
+    const estimate=score(64+fit*.4-distance*(16-b.adaptability*.05))
+    // A rare appearance carries less weight than a regular assignment.
+    const evidence=record?.[Math.max(1,i)]??50
+    const historical=evidence===50?Math.min(estimate,48):evidence
+    let base=score(estimate+(historical-estimate)*confidence)
+    if(i>=7&&lower)base=Math.max(base,specialist&&i>=8?94:allRound?85:78)
+    if(i>=6&&specialist)base=Math.max(base,i===6?60:78)
+    if(p.development?.preferred&&inRole(p.role,i+1))base=Math.max(base,score(64+fit*.4))
     const d=p.development
     if(d?.goal&&inRole(d.goal,i+1))return score(base+Math.max(0,64+fit*.4-base)*progress(d.weeks,p.pathway?.battingGames))
     if(d?.preferred&&inRole(d.preferred,i+1))return Math.max(base,score(54+fit*.4))
@@ -57,7 +82,7 @@ export function context(p:Player) {
   if(b.selection>b.boundary+5) traits.push('Slow starter')
   else if(p.archetype==='AGGRESSIVE') traits.push('Explosive starter')
   if(/suryakumar/i.test(p.name)) traits.push('360 hitter')
-  return {...s,positions,phases,mystery,finish,traits}
+  return {...s,positionSample:sample,positions,phases,mystery,finish,traits}
 }
 export function profile(p:Player){
   const c=context(p)
