@@ -7,7 +7,7 @@ import { estimateCampGain } from '../../engine/trainingEngine';
 import type { TrainingFocus, TrainingIntensity } from '../../engine/types';
 
 const FOCUSES: TrainingFocus[] = [
-  'NONE', 'BATTING_PACE', 'BATTING_SPIN', 'POWER_HITTING', 'POWERPLAY_BATTING', 'DEATH_BATTING', 'SPIN_HITTING',
+  'NONE', 'BATTING_PACE', 'BATTING_SPIN', 'POWER_HITTING', 'POWERPLAY_BATTING', 'DEATH_BATTING','STRIKE_ROTATION','CHANGE_OF_PACE', 'SPIN_HITTING',
   'BOWLING_ACCURACY', 'BOWLING_PACE_SEAM', 'BOWLING_SPIN_VARIATIONS', 'BOWLING_ALL_ROUND', 'DEATH_BOWLING',
   'FIELDING', 'FITNESS', 'REST',
 ];

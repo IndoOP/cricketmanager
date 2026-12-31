@@ -1,3 +1,4 @@
+import {scoutSummary,getKnownRatings} from '../../engine/scoutingEngine'
 import {Recruitment} from '../components/ManagerPanels'
 import React, { useState } from 'react';
 import { Search, Bookmark, ArrowLeftRight, UserPlus, Radar, ArrowUpCircle, Mail, X, CheckCircle2 } from 'lucide-react';
@@ -114,11 +115,11 @@ export const ScoutingTransfersScreen: React.FC = () => {
               const shortlisted = game.shortlistIds.includes(player.id);
               const knowledge = report?.knowledgeLevel ?? 0;
               return <div key={player.id} className="rounded-xl border border-slate-800 bg-slate-900/80 p-2">
-                <PlayerRow player={player} onClick={() => knowledge >= 80 && setSelectedPlayerId(player.id)} />
+                <PlayerRow estimate={getKnownRatings(game,player.id).displayOvr} player={player} onClick={() => knowledge >= 80 && setSelectedPlayerId(player.id)} />
                 <details className="mt-2 rounded-lg bg-slate-950/60 px-3">
                   <summary className="min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 cursor-pointer text-xs font-semibold text-sky-300">Scouting report · {knowledge}% known</summary>
                   <div className="grid grid-cols-2 gap-2 border-t border-slate-800 py-2 text-xs text-slate-300">
-                    <span>Scout knowledge</span><span className="text-right font-bold text-sky-300">{knowledge}%</span>
+                    <p className="col-span-2">{scoutSummary(game,player)}</p><span>Scout knowledge</span><span className="text-right font-bold text-sky-300">{knowledge}%</span>
                     <span>Estimated OVR</span><span className="text-right font-bold text-emerald-300">{report ? `${report.estimatedOverallMin}–${report.estimatedOverallMax}` : 'Unknown'}</span>
                     <span>Potential</span><span className="text-right font-bold text-amber-300">{report ? `${report.estimatedPotentialMin}–${report.estimatedPotentialMax}` : 'Unknown'}</span>
                     <span>Base price</span><span className="text-right">₹{player.basePriceCr.toFixed(2)} Cr</span>
@@ -177,7 +178,7 @@ export const ScoutingTransfersScreen: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-3 py-2 text-center font-semibold text-sky-300">
-                        {rep ? `${rep.estimatedOverallMin}–${rep.estimatedOverallMax}` : '?'}
+                        <details><summary className="cursor-pointer">{rep ? `${rep.estimatedOverallMin}–${rep.estimatedOverallMax}` : '?'}</summary>{scoutSummary(game,p)}</details>
                       </td>
                       <td className="px-3 py-2 text-center text-amber-300">
                         {rep ? `${rep.estimatedPotentialMin}–${rep.estimatedPotentialMax}` : '?'}

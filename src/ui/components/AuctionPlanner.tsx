@@ -1,3 +1,4 @@
+import {scoutSummary} from '../../engine/scoutingEngine'
 import { useEffect, useMemo, useState } from 'react';
 import { auctionAdvice } from '../../engine/auctionAdvice';
 import { formatRole } from '../../engine/playerUtils';
@@ -23,7 +24,7 @@ export function AuctionPlanner({s}:{s:GameState}) {
   const [role,filter] = useState('');
   const [drafts,setDrafts] = useState<Record<string,string>>({});
   const [limit,show] = useState(30);
-  const {analyst,rows,picks,watch,roles,gaps} = useMemo(() => auctionAdvice(s),[s]);
+  const {needsBySkill,analyst,rows,picks,watch,roles,gaps} = useMemo(() => auctionAdvice(s),[s]);
   const caps = team.bidLimits ?? {};
   const targets = rows.filter(r => caps[r.p.id] != null);
   const total = targets.reduce((sum,r) => sum + caps[r.p.id],0);
@@ -67,6 +68,8 @@ export function AuctionPlanner({s}:{s:GameState}) {
     <section className={panel}>
       <h3 className="font-bold text-white">{analyst?.name ?? 'Team analyst'} · Market outlook</h3>
       <p className="mt-1 text-xs">Estimated winning prices can be wrong. Caps apply to manual bids and matching rights too.</p>
+      <details className="my-2 text-xs"><summary className="cursor-pointer text-emerald-300">Squad balance / shortfalls and extra cover</summary>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">{Object.entries(needsBySkill).map(([k,n])=><span key={k} className={n>0?'text-amber-300':'text-slate-400'}>{k==='SpinOrSeam'?'Middle overs':k} / {n>0?'need '+n:n<0?-n+' spare':'covered'}</span>)}</div></details>
       <div className="my-3 flex flex-wrap gap-2">{roles.length ? roles.map(k=><span key={k} className="rounded-md bg-amber-400/10 px-2 py-1 text-xs text-amber-300">{labels[k]} × {gaps[k]}</span>) : 'All key roles covered.'}</div>
       <div className="flex flex-wrap gap-1">{Object.keys(tabs).map(t =>
         <button key={t} aria-pressed={tab===t} className={'rounded-lg px-3 py-2 text-xs font-bold '+(tab===t?'bg-emerald-300 text-slate-950':'bg-slate-800')} onClick={()=>changeTab(t)}>{t}</button>)}</div>
@@ -78,14 +81,15 @@ export function AuctionPlanner({s}:{s:GameState}) {
         </select>
       </div>
       {!list.length && <button className="py-4 text-emerald-300" onClick={()=>changeTab('All players')}>No matches here · Browse all players</button>}
-      {list.slice(0,limit).map(({p,low,high,fits,available,scout})=>{
+      {list.slice(0,limit).map(({p,addresses,low,high,fits,available,scout})=>{
         const cap = caps[p.id];
         const bad = drafts[p.id]!=null && Number(drafts[p.id])!==cap;
         return <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-700 py-3">
           <div>
             <button className="font-bold text-white hover:underline" onClick={()=>setSelectedPlayerId(p.id)}>{p.name}</button>
             <p className="text-xs text-slate-400">{formatRole(p.role)} · {p.age} · {p.nationality} · Base {money(p.basePriceCr)}</p>
-            <p className="mt-1 text-xs text-emerald-300">{fits.map(k=>labels[k]).join(' · ')} {watch.has(p.id) && '★ '+scout.name+' · One to watch'}</p>
+            <details className="max-w-md text-xs text-sky-300"><summary className="cursor-pointer">Scout report</summary>{scoutSummary(s,p)}</details>
+            <p className="mt-1 text-xs text-emerald-300">{addresses.join(' / ')} {fits.map(k=>labels[k]).join(' · ')} {watch.has(p.id) && '★ '+scout.name+' · One to watch'}</p>
           </div>
           <div className="flex items-center gap-3">
             <div className="text-xs"><span className="block text-slate-400">Estimate</span>₹{low.toFixed(1)}–{high.toFixed(1)} Cr</div>

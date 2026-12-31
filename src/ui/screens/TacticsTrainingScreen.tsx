@@ -1,3 +1,4 @@
+import {getKnownRatings} from '../../engine/scoutingEngine'
 import React, { useMemo, useState } from 'react';
 import { Sliders, Dumbbell, HeartPulse, ArrowUpCircle, Eye, Sparkles, Wand2, Play } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
@@ -40,7 +41,7 @@ export const TacticsTrainingScreen: React.FC<{ initialSubTab?: 'TACTICS' | 'TRAI
     'BATTING_SPIN',
     'POWER_HITTING',
     'POWERPLAY_BATTING',
-    'DEATH_BATTING',
+    'DEATH_BATTING','STRIKE_ROTATION','CHANGE_OF_PACE',
     'SPIN_HITTING',
     'BOWLING_ACCURACY',
     'BOWLING_PACE_SEAM',
@@ -537,7 +538,7 @@ export const TacticsTrainingScreen: React.FC<{ initialSubTab?: 'TACTICS' | 'TRAI
               const plan = team.trainingPlans[id] ?? { playerId: id, focus: 'NONE', intensity: 'NORMAL' };
               return <div key={id} className="rounded-xl border border-slate-800 bg-slate-900 p-3">
                 <button onClick={() => setSelectedPlayerId(id)} className="min-h-11 min-w-11 lg:min-h-0 lg:min-w-0 flex w-full items-center justify-between text-left"><span className="min-w-0"><b className="block truncate text-sm text-white">{player.name}</b><span className="text-xs text-slate-400">{formatRole(player.role)} · Age {player.age}</span></span><b className="ml-2 text-lg text-emerald-300">{getPlayerOverall(player)}</b></button>
-                <div className="my-2 flex items-center justify-between text-xs"><span className="text-slate-300">{player.injury ? <span className="text-rose-300">{player.injury.type} · {player.injury.daysRemaining}d</span> : <span className="text-emerald-300">Fit</span>}</span><span className="text-slate-400">Fitness {100 - player.fatigue}% · Potential {player.hidden.potential}</span></div>
+                <div className="my-2 flex items-center justify-between text-xs"><span className="text-slate-300">{player.injury ? <span className="text-rose-300">{player.injury.type} · {player.injury.daysRemaining}d</span> : <span className="text-emerald-300">Fit</span>}</span><span className="text-slate-400">Fitness {100 - player.fatigue}% · Potential {getKnownRatings(game,player.id).potMin}-{getKnownRatings(game,player.id).potMax}</span></div>
                 <div className="grid grid-cols-2 gap-2">
                   <select aria-label={`Training focus for ${player.name}`} value={plan.focus} onChange={(event) => updateTrainingPlan(id, { focus: event.target.value as TrainingFocus })} className="min-h-11 min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-2 text-xs text-slate-200">{focuses.map((focus) => <option key={focus} value={focus}>{focus.replace('_', ' ')}</option>)}</select>
                   <select aria-label={`Training intensity for ${player.name}`} value={plan.intensity} onChange={(event) => updateTrainingPlan(id, { intensity: event.target.value as TrainingIntensity })} className="min-h-11 min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-2 text-xs text-slate-200">{intensities.map((intensity) => <option key={intensity} value={intensity}>{intensity}</option>)}</select>
@@ -573,7 +574,7 @@ export const TacticsTrainingScreen: React.FC<{ initialSubTab?: 'TACTICS' | 'TRAI
                       </td>
                       <td className="px-3 py-2" data-label="OVR / Pot">
                         <span className="font-bold text-emerald-400">{ovr}</span>
-                        <span className="text-slate-500"> / {p.hidden.potential}</span>
+                        <span className="text-slate-500"> / {getKnownRatings(game,p.id).potMin}-{getKnownRatings(game,p.id).potMax}</span>
                       </td>
                       <td className="px-3 py-2" data-label="Condition (Fit / Fatigue)">
                         <div className="flex items-center gap-2">

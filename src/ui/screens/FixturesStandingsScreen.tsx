@@ -298,7 +298,7 @@ export const FixturesStandingsScreen: React.FC = () => {
                     setActiveMatchFixtureId(f.id);
                     setActiveTab('MATCH_CENTER');
                   }}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 text-left text-xs hover:border-emerald-500/50"
+                  className="flex min-w-0 flex-col gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 text-left sm:flex-row sm:items-center sm:justify-between text-xs hover:border-emerald-500/50"
                 >
                   <div>
                     <div className="text-xs text-slate-400">
@@ -316,7 +316,7 @@ export const FixturesStandingsScreen: React.FC = () => {
                   </div>
                   <div className="shrink-0 text-right">
                     {f.played && res ? (
-                      <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-left sm:block sm:text-right">
                         <div className="font-semibold text-emerald-400">{res.marginText}</div>
                           <span className="inline-flex min-h-11 items-center gap-1 rounded bg-sky-500/20 px-2 py-0.5 text-xs font-bold text-sky-300">
                           <FileText className="h-3 w-3" /> Scorecard

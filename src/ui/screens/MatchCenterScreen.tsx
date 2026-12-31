@@ -1,3 +1,5 @@
+import {TacticalDesk} from '../components/TacticalDesk'
+import {recommendations} from '../../engine/analyst'
 import {identity} from '../../engine/individuality'
 import {manage} from '../components/ManagerPanels'
 import {ClubPanel} from '../components/ClubPanel'
@@ -78,6 +80,11 @@ export const MatchCenterScreen: React.FC = () => {
     game?.fixtures.find((f) => f.played);
 
   useEffect(() => {
+    setScorecardTab(live?.currentInnings ?? 1);
+    setMobileInsightsTab('Scorecard');
+  }, [fixture?.id, live?.currentInnings]);
+
+  useEffect(() => {
     if (!isPlaying || !live || !game || !fixture) return;
     if (live.finishedResult) {
       setIsPlaying(false);
@@ -152,7 +159,7 @@ export const MatchCenterScreen: React.FC = () => {
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [live?.awaitingBatterSelection, setLive]);
+  }, [live?.awaitingBatterSelection, live?.innings1.nextIn, live?.innings2?.nextIn, setLive]);
 
   // Pre-match: draw the conditions and toss exactly as the engine will (same random state), so the report is real.
   const prematch = useMemo(() => {
@@ -286,7 +293,7 @@ export const MatchCenterScreen: React.FC = () => {
     }
   };
 
-  const handleSimToEnd = () => {
+  const handleSimToEnd = (mode='Match') => {
     if (!live) return;
     setIsPlaying(false);
     let cur = structuredClone(live);
@@ -296,7 +303,11 @@ export const MatchCenterScreen: React.FC = () => {
       if (cur.awaitingBowlerSelection) {
         const eligible = getEligibleLiveBowlers(cur);
         const inn = cur.currentInnings === 1 ? cur.innings1 : cur.innings2!;
-        if (eligible.length > 0) inn.currentBowlerId = eligible[0];
+        const team=game.teams[inn.bowlingTeamId]
+        const planned=team.tactics.overPlan?.[inn.over]
+        if (planned&&eligible.includes(planned)) inn.currentBowlerId=planned
+        else if(eligible.length) inn.currentBowlerId=recommendations(team,eligible.map(id=>game.players[id]),
+          game.players[inn.strikerId],false,inn.over,0,inn.dewActive,cur.conditions.report.spin)[0]?.p.id??eligible[0]
         cur.awaitingBowlerSelection = false;
       }
       if (cur.awaitingBatterSelection) {
@@ -305,6 +316,10 @@ export const MatchCenterScreen: React.FC = () => {
       const stepped = safeStep(cur);
       if (!stepped) break;
       cur = stepped;
+      const now=cur.currentInnings===1?cur.innings1:cur.innings2!
+      if(mode!=='Match'&&(cur.currentInnings!==live.currentInnings||now.completed||
+        (mode==='Wicket'&&cur.balls.at(-1)?.isWicket)||
+        (mode==='Timeout'&&now.legalBalls!==activeInn?.legalBalls&&now.ballInOver===0&&[6,14].includes(now.over)))) break
     }
     setLive(cur);
     if (cur.finishedResult && !fixture.played) {
@@ -385,7 +400,7 @@ export const MatchCenterScreen: React.FC = () => {
   const overseasInXI = activeUserXIIds.filter((id) => game.players[id]?.isOverseas).length;
   const benchSubs = activeUserImpactIds
     .map((id) => game.players[id])
-    .filter((p) => p && !p.injury && (overseasInXI < 4 || !p.isOverseas));
+    .filter((p) => p && !p.injury && !p.absence && (overseasInXI < 4 || !p.isOverseas));
 
   const nextUserFixture = game.fixtures.find(
     (f) => !f.played && f.id !== fixture.id && (f.homeTeamId === game.userTeamId || f.awayTeamId === game.userTeamId)
@@ -433,7 +448,7 @@ export const MatchCenterScreen: React.FC = () => {
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">
           {/* Batting */}
           <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-950/30">
-            {/* Mobile stacked batting cards */}
+            <h3 className="px-3 py-2 text-sm font-bold text-emerald-300 sm:hidden">Batting</h3>
             <div className="divide-y divide-slate-800/60 sm:hidden">
               {battersList
                 .filter((b) => b.balls > 0 || b.isOut || (isLiveInn && (b.playerId === (inn as LiveInningsState).strikerId || b.playerId === (inn as LiveInningsState).nonStrikerId)))
@@ -443,15 +458,15 @@ export const MatchCenterScreen: React.FC = () => {
                   return (
                     <div key={b.playerId} className={`px-3 py-2 ${isStriker ? 'bg-emerald-500/10' : ''}`}>
                       <div className="flex items-center justify-between gap-2">
-                        <button onClick={() => setSelectedPlayerId(b.playerId)} className="min-w-0 truncate text-left text-xs font-bold text-white hover:text-emerald-400">
+                        <button onClick={() => setSelectedPlayerId(b.playerId)} className="min-w-0 break-words text-left text-sm font-bold text-white hover:text-emerald-400">
                           {p?.name ?? b.playerId} {isStriker ? '*' : ''}
                         </button>
                         <div className="shrink-0 text-xs font-bold text-white tabular-nums">
                           {b.runs} <span className="font-normal text-slate-400">({b.balls})</span>
                         </div>
                       </div>
-                      <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                        <span className="min-w-0 truncate">{b.dismissalText}</span>
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 text-xs text-slate-400">
+                        <span className="min-w-0 break-words">{b.dismissalText}</span>
                         <span className="shrink-0 tabular-nums">4s:{b.fours} · 6s:{b.sixes} · SR {b.strikeRate.toFixed(1)}</span>
                       </div>
                     </div>
@@ -501,14 +516,15 @@ export const MatchCenterScreen: React.FC = () => {
 
           {/* Bowling */}
           <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-950/30">
-            {/* Mobile stacked bowling cards */}
+            <h3 className="px-3 py-2 text-sm font-bold text-sky-300 sm:hidden">Bowling</h3>
+            {!bowlersList.length && <p className="px-3 py-2 text-xs text-slate-400">Waiting for the first delivery.</p>}
             <div className="divide-y divide-slate-800/60 sm:hidden">
               {bowlersList.map((bw) => {
                 const p = game.players[bw.playerId];
                 return (
                   <div key={bw.playerId} className="flex items-center justify-between gap-2 px-3 py-2">
                     <div className="min-w-0">
-                      <button onClick={() => setSelectedPlayerId(bw.playerId)} className="truncate text-left text-xs font-bold text-white hover:text-emerald-400">
+                      <button onClick={() => setSelectedPlayerId(bw.playerId)} className="max-w-full break-words text-left text-sm font-bold text-white hover:text-emerald-400">
                         {p?.name ?? bw.playerId}
                       </button>
                       <div className="text-[11px] text-slate-400 tabular-nums">
@@ -563,9 +579,32 @@ export const MatchCenterScreen: React.FC = () => {
     );
   };
 
+  const match = displayedResult ?? live;
+  const selected = scorecardTab === 2 && match?.innings2 ? 2 : 1;
+  const scorecard = match && (
+    <section aria-label="Scorecard" className="min-w-0 space-y-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-2 sm:p-4">
+      <h2 className="px-1 text-base font-bold text-white">Scorecard</h2>
+      <div className="flex gap-2">
+        {([match.innings1, match.innings2] as const).map((innings, index) => {
+          if (!innings) return null;
+          const number = index === 0 ? 1 : 2;
+          return (
+            <button key={number} aria-pressed={selected === number} onClick={() => setScorecardTab(number)}
+              className={`min-h-11 min-w-0 flex-1 rounded-lg px-1 py-2 text-xs font-bold ${selected === number ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-200'}`}>
+              {number === 1 ? '1st' : '2nd'} Innings
+              <span className="block tabular-nums">{game.teams[innings.battingTeamId]?.shortName} {innings.totalRuns}/{innings.wickets}</span>
+            </button>
+          );
+        })}
+      </div>
+      {renderScorecard(selected === 2 ? match.innings2! : match.innings1, !displayedResult)}
+    </section>
+  );
+
   return (
-    <div className="space-y-5 pb-[calc(220px+env(safe-area-inset-bottom))] animate-slide-up lg:pb-0">
+    <div className={`min-w-0 space-y-5 animate-slide-up lg:pb-0 ${live && !displayedResult ? 'pb-[calc(165px+env(safe-area-inset-bottom))]' : ''}`}>
       {!live&&!fixture.played&&isUserMatch&&fixture&&prematch&&<ClubPanel view="match" opponent={fixture.homeTeamId===game.userTeamId?fixture.awayTeamId:fixture.homeTeamId} mode={decided?(batMode?'BAT_FIRST':'BOWL_FIRST'):undefined}/>}
+      {live&&activeInn&&!live.finishedResult&&isUserMatch&&<TacticalDesk game={game} live={live} save={setLive} skip={handleSimToEnd}/>}
       {live && activeInn && !live.finishedResult && (() => {
         const battingTeam = game.teams[activeInn.battingTeamId];
         const bowlingTeam = game.teams[activeInn.bowlingTeamId];
@@ -577,7 +616,7 @@ export const MatchCenterScreen: React.FC = () => {
         const batterChoices = getAvailableNextBatters(live);
         const bowlerChoices = getEligibleLiveBowlers(live);
         return <div className="space-y-3 lg:hidden">
-          <section className="sticky top-0 z-30 -mx-4 border-b border-slate-700 bg-[#070B14]/95 px-4 py-3 pt-safe shadow-xl backdrop-blur">
+          <section className="sticky top-0 z-30 -mx-2 border-b border-slate-700 bg-[#070B14]/95 px-2 py-3 pt-safe shadow-xl backdrop-blur">
             <div className="flex items-center justify-between gap-2 text-center">
               <span className="rounded px-2 py-1 text-xs font-black text-white" style={{ backgroundColor: battingTeam.primaryColor }}>{battingTeam.shortName}</span>
               <div className="min-w-0 flex-1">
@@ -643,12 +682,12 @@ export const MatchCenterScreen: React.FC = () => {
             </div>
           </section>
 
-          <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
-            <div className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <section id="match-insights" className="min-w-0 scroll-mt-56">
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
               {['Scorecard', 'Wagon Wheel', 'Win %', 'Partnerships'].map((tab) => <button key={tab} onClick={() => setMobileInsightsTab(tab)} className={`tap active:scale-[0.98] shrink-0 rounded-lg px-3 text-xs font-bold ${mobileInsightsTab === tab ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>{tab}</button>)}
             </div>
             <div className="mt-3 min-h-40">
-              {mobileInsightsTab === 'Scorecard' && renderScorecard(activeInn, true)}
+              {mobileInsightsTab === 'Scorecard' && scorecard}
               {mobileInsightsTab === 'Wagon Wheel' && <MatchVisualsPanel balls={live.balls} currentInnings={live.currentInnings} partnershipRuns={activeInn.currentPartnership.runs} partnershipBalls={activeInn.currentPartnership.balls} />}
               {mobileInsightsTab === 'Win %' && <WinProbChart balls={live.balls} firstTeam={game.teams[live.innings1.battingTeamId]} secondTeam={game.teams[live.innings1.bowlingTeamId]} />}
               {mobileInsightsTab === 'Partnerships' && <div className="rounded-xl bg-slate-950/70 p-4 text-center"><div className="text-xs uppercase text-slate-400">Current partnership</div><div className="mt-2 font-display text-3xl font-black tabular-nums text-emerald-300">{activeInn.currentPartnership.runs} <span className="text-base text-slate-400">({activeInn.currentPartnership.balls} balls)</span></div><div className="mt-1 text-sm text-white">{striker?.name ?? 'Batter'} &amp; {nonStriker?.name ?? 'Batter'}</div></div>}
@@ -658,6 +697,10 @@ export const MatchCenterScreen: React.FC = () => {
           <div className="match-controls fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-40 border-t border-slate-700 bg-[#0D1424]/[.98] px-2 pt-2 pb-safe shadow-2xl backdrop-blur lg:hidden">
             <div className="mb-1 flex min-h-6 items-center justify-between gap-2 px-1 text-[11px]">
               <span className="truncate text-slate-300">{live.awaitingBowlerSelection ? `Choose bowler for over ${activeInn.over + 1}` : live.awaitingBatterSelection ? 'Choose next batter' : isPlaying ? 'Auto-playing' : 'Paused'}</span>
+              <button className="min-h-10 shrink-0 px-2 font-bold text-emerald-300" onClick={() => {
+                setMobileInsightsTab('Scorecard');
+                requestAnimationFrame(() => document.getElementById('match-insights')?.scrollIntoView());
+              }}>Scorecard</button>
               {(live.awaitingBowlerSelection || live.awaitingBatterSelection) && <button onClick={() => live.awaitingBowlerSelection ? bowlerChoices[0] && handleChooseBowler(bowlerChoices[0]) : handleChooseBatter()} className="tap active:scale-[0.98] shrink-0 rounded-lg bg-amber-500 px-3 text-xs font-black text-slate-950">Auto-pick</button>}
             </div>
             <div className="grid h-16 grid-cols-5 gap-1">
@@ -674,7 +717,7 @@ export const MatchCenterScreen: React.FC = () => {
             <div className="mt-4 space-y-3">
               {mobileTacticsTab === 'Approach' && isUserBatting && <div className="grid grid-cols-3 gap-2">{([['ANCHOR', 'Anchor', Shield], ['BALANCED', 'Normal', Zap], ['AGGRESSIVE', 'Attack', Flame]] as const).map(([approach, label, Icon]) => <button key={approach} onClick={() => setLive({ ...live, batterIntents: { ...(live.batterIntents ?? {}), [activeInn.strikerId]: approach } })} className="tap active:scale-[0.98] flex flex-col items-center justify-center gap-1 rounded-xl bg-slate-800 text-xs font-bold text-white"><Icon className="h-5 w-5 text-emerald-300" />{label}</button>)}</div>}
               {mobileTacticsTab === 'Field' && isUserBowling && <FieldControl current={activeInn.fieldPreset} override={live.liveFieldPreset} onChange={(preset) => setLive({ ...live, liveFieldPreset: preset })} />}
-              {mobileTacticsTab === 'Bowler Plan' && isUserBowling && <select value={activeInn.bowlerPlan ?? 'NORMAL'} onChange={(event) => { const plan = event.target.value as BowlerPlan; const next = structuredClone(live); const innings = next.currentInnings === 1 ? next.innings1 : next.innings2!; innings.bowlerPlan = plan; setLive(next); }} className="tap w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-sky-300"><option value="NORMAL">Standard</option><option value="YORKERS">Yorkers</option><option value="SHORT">Short Ball</option><option value="INTO_PADS">Into Pads</option><option value="WIDE_LINE">Wide Line</option></select>}
+              {mobileTacticsTab === 'Bowler Plan' && isUserBowling && <select value={activeInn.bowlerPlan ?? 'NORMAL'} onChange={(event) => { const plan = event.target.value as BowlerPlan; const next = structuredClone(live); const innings = next.currentInnings === 1 ? next.innings1 : next.innings2!; innings.bowlerPlan = plan; setLive(next); }} className="tap w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-sky-300"><option value="NORMAL">Standard</option><option value="SWING">Swing</option><option value="VARIATIONS">Variations</option><option value="YORKERS">Yorkers</option><option value="SHORT">Short Ball</option><option value="INTO_PADS">Into Pads</option><option value="WIDE_LINE">Wide Line</option></select>}
               {mobileTacticsTab === 'Timeout' && <div className="space-y-3"><button disabled={!(isUserBatting || isUserBowling) || (activeInn.timeoutsLeft ?? 2) <= 0} onClick={() => { setIsPlaying(false); const next = structuredClone(live); const result = callStrategicTimeout(next, game.userTeamId, game.teams, game.players); if (result.ok) { setLive(next); setTimeoutAdvice(result.advice); } }} className="tap active:scale-[0.98] w-full rounded-xl bg-amber-500 px-4 text-sm font-black text-slate-950 disabled:opacity-40">Call Timeout · {activeInn.timeoutsLeft ?? 2} left</button>{timeoutAdvice && <p className="text-xs text-amber-200">{timeoutAdvice}</p>}</div>}
               {mobileTacticsTab === 'Impact Player' && <div className="space-y-2">{!userUsedImpactInMatch && benchSubs.map((sub) => <button key={sub.id} onClick={() => { setIsPlaying(false); setPendingImpactSubId(sub.id); setMobileTacticsOpen(false); }} className="tap active:scale-[0.98] w-full rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 text-left text-sm font-semibold text-indigo-200">{sub.name} · {sub.role}</button>)}{pendingImpactSubId && <p className="text-xs text-indigo-200">Choose a player to replace in the selection panel.</p>}</div>}
               {!isUserBatting && mobileTacticsTab === 'Approach' && <p className="text-sm text-slate-400">Your team is bowling right now.</p>}
@@ -700,10 +743,10 @@ export const MatchCenterScreen: React.FC = () => {
        <p>Two reviews per innings for each side. Successful reviews are retained. Leadership and match situation influence the captain’s call.</p>
        <div className="ops-tabs">{(['Conserve','Balanced','Assertive'] as const).map(r=><button key={r} aria-pressed={(userTeam.policy?.reviews??'Balanced')===r} onClick={()=>manage((_,t)=>{(t.policy??={}).reviews=r})}>{r}</button>)}</div></details>}
       {live&&activeInn&&game.players[activeInn.strikerId]&&game.players[activeInn.currentBowlerId]&&!live.finishedResult&&<section className="ops"><h2>Match pulse <em>Reviews · Bat {activeInn.drsReviewsLeft} / Field {activeInn.fieldReviewsLeft}</em></h2>
-      <p>{game.players[activeInn.strikerId]?.name} · {identity(game.players[activeInn.strikerId]).bat} vs {identity(game.players[activeInn.currentBowlerId]).bowl}</p>
+      <p>{game.players[activeInn.strikerId]?.name} · {identity(game.players[activeInn.strikerId]).approach} vs {identity(game.players[activeInn.currentBowlerId]).bowl}</p>
       <p>Last delivery · confidence {live.balls.at(-1)?.confidence??50}/100 · {live.balls.at(-1)?.missed?'Missed target':'On plan'} {live.balls.at(-1)?.reviewBy&&(' · '+live.balls.at(-1)?.reviewBy+' review '+(live.balls.at(-1)?.drsOverturned?'successful':'lost'))}</p></section>}
       {/* Pre-Match / Header Banner */}
-      <div className={`match-card rounded-2xl border border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-950 p-5 shadow-xl ${live ? 'hidden lg:block' : ''}`}>
+      <div className={`match-card rounded-2xl border border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-950 p-5 shadow-xl ${live && !displayedResult ? 'hidden lg:block' : ''}`}>
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
@@ -832,6 +875,12 @@ export const MatchCenterScreen: React.FC = () => {
       {/* PRE-MATCH: pitch report + toss */}
       {prematch && !live && !fixture.played && (
         <div className="space-y-4">
+          {isUserMatch&&[home.id===userTeam.id?away:home].map(opp=>{
+            const opener=game.players[opp.playingXIIds[0]]
+            if(!opener)return null
+            const pick=recommendations(userTeam,activeUserXIIds.map(id=>game.players[id]),opener,false,0,0,false,prematch.setup.conditions.report.spin)[0]
+            return pick&&!game.manager?.quiet?<p key={opp.id} className="rounded bg-slate-900 p-3 text-xs text-emerald-300">Analyst / Against likely opener {opener.name}, try {pick.p.name} ({pick.p.bowlingStyle}). {pick.duel.balls} previous balls {pick.duel.balls<18?' - limited evidence':''}</p>:null
+          })}
           <PitchReportCard report={prematch.setup.conditions.report} venueName={venue?.name} />
           <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5">
             <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">The Toss</h3>
@@ -881,6 +930,8 @@ export const MatchCenterScreen: React.FC = () => {
       )}
 
       {/* Post-match report */}
+      {displayedResult && scorecard}
+
       {displayedResult && displayedResult.report && (
         <MatchReportCard result={displayedResult} first={game.teams[displayedResult.innings1.battingTeamId]} second={game.teams[displayedResult.innings2.battingTeamId]} />
       )}
@@ -1104,7 +1155,7 @@ export const MatchCenterScreen: React.FC = () => {
                   ))}
                 </div>
                 <button
-                  onClick={handleSimToEnd}
+                  onClick={()=>handleSimToEnd()}
                   className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/25"
                 >
                   Sim to End
@@ -1178,6 +1229,8 @@ export const MatchCenterScreen: React.FC = () => {
                       className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-sky-300"
                     >
                       <option value="NORMAL">Plan: Standard</option>
+                      <option value="SWING">Plan: Swing</option>
+                      <option value="VARIATIONS">Plan: Variations</option>
                       <option value="YORKERS">Plan: Yorkers</option>
                       <option value="SHORT">Plan: Short Ball</option>
                       <option value="INTO_PADS">Plan: Into Pads</option>
@@ -1481,38 +1534,7 @@ export const MatchCenterScreen: React.FC = () => {
         </div>
       ) : null}
 
-      {/* Live or Completed Scorecards */}
-      {(displayedResult || live) && (
-        <div className="hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-5 lg:block">
-          <div className="mb-4 flex gap-2">
-            <button
-              onClick={() => setScorecardTab(1)}
-              className={`rounded-lg px-3.5 py-1.5 text-xs font-bold ${
-                scorecardTab === 1 ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
-              }`}
-            >
-              1st Innings
-            </button>
-            {(displayedResult || live?.innings2) && (
-              <button
-                onClick={() => setScorecardTab(2)}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold ${
-                  scorecardTab === 2 ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
-                }`}
-              >
-                2nd Innings
-              </button>
-            )}
-          </div>
-          {displayedResult
-            ? renderScorecard(scorecardTab === 1 ? displayedResult.innings1 : displayedResult.innings2, false)
-            : live &&
-              renderScorecard(
-                scorecardTab === 1 ? live.innings1 : live.innings2 ?? live.innings1,
-                true
-              )}
-        </div>
-      )}
+      {live && !displayedResult && <div className="hidden lg:block">{scorecard}</div>}
     </div>
   );
 };

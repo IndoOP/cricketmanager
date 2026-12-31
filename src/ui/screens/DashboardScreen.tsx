@@ -1,4 +1,5 @@
 import { shouldRecommendRest } from '../../engine/trainingEngine';
+import {CareerDesk} from '../components/CareerDesk'
 import {ClubPanel} from '../components/ClubPanel'
 import React from 'react';
 import {
@@ -155,6 +156,7 @@ export const DashboardScreen: React.FC = () => {
           {game.inbox.length ? <div className="space-y-1.5">{game.inbox.slice(-3).reverse().map((message) => <button key={message.id} onClick={() => setActiveTab('INBOX')} className="tap flex w-full items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 text-left"><span className="truncate text-xs font-semibold text-white">{message.title}</span><span className={`h-2.5 w-2.5 shrink-0 rounded-full ${message.isRead ? 'bg-slate-600' : 'bg-rose-400'}`} /></button>)}</div> : <p className="text-xs text-slate-400">Your inbox is clear.</p>}
         </Card>
       </div>
+      <CareerDesk s={game}/>
       <ClubPanel view="desk"/>
       <div className="hidden space-y-5 lg:block">
       {/* Hero Manager's Desk Banner */}

@@ -123,7 +123,7 @@ export const InboxScreen: React.FC = () => {
                     return (
                       <button
                         key={tid}
-                        disabled={isCurrent}
+                        disabled={isCurrent||!game.jobOffers?.some(x=>x.teamId===tid)||!!game.offSeason}
                         onClick={(e) => {
                           e.stopPropagation();
                           switchUserClub(tid);

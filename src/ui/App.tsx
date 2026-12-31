@@ -1,3 +1,4 @@
+import {CareerDesk} from './components/CareerDesk'
 import {InstallApp} from './components/InstallApp';
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
@@ -228,6 +229,12 @@ export default function App() {
     return <StartScreen />;
   }
 
+  if(game.sacked&&!game.offSeason&&!liveMatch&&(!game.auction.isActive||game.auction.phase==='RETENTION'))return <main className="mx-auto max-w-3xl space-y-4 p-5 text-slate-200">
+    <h1 className="text-2xl font-bold">Your board has ended your contract</h1>
+    <p>{game.inbox.find(x=>x.id.startsWith('msg_sacked_'))?.body}</p>
+    <CareerDesk s={game}/>
+    <button onClick={()=>saveCurrentGame()}>Save career</button>
+  </main>
   const userTeam = game.teams[game.userTeamId];
   const unreadCount = game.inbox.filter((m) => !m.isRead).length;
   const injuredCount = userTeam.squadIds.filter((id) => game.players[id]?.injury).length;
@@ -451,7 +458,7 @@ export default function App() {
 
         {/* Mobile Section Scroller */}
         {/* Content */}
-        <main className="min-w-0 flex-1 p-2.5 pb-[calc(64px+env(safe-area-inset-bottom))] sm:p-4 lg:p-5 lg:pb-6 animate-fade-in" key={activeTab}>
+        <main className="min-w-0 flex-1 p-2.5 pb-[calc(64px+env(safe-area-inset-bottom))] sm:px-4 sm:pt-4 lg:p-5 lg:pb-6 animate-fade-in" key={activeTab}>
           <Suspense fallback={<SkeletonCard />}>
             {activeTab === 'DASHBOARD' && <DashboardScreen />}
             {activeTab === 'OFFSEASON' && <OffSeasonScreen />}

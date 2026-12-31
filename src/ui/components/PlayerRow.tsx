@@ -4,7 +4,7 @@ import { Player } from '../../engine/types';
 import { formatRole, getPlayerOverall } from '../../engine/playerUtils';
 import { TagChips } from './TagChips';
 
-interface PlayerRowProps { player: Player; onClick: () => void }
+interface PlayerRowProps { estimate?:string; player: Player; onClick: () => void }
 
 function ovrTone(value: number) {
   if (value >= 85) return 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300';
@@ -13,7 +13,7 @@ function ovrTone(value: number) {
   return 'border-slate-700 bg-slate-800 text-slate-300';
 }
 
-export const PlayerRow: React.FC<PlayerRowProps> = ({ player, onClick }) => {
+export const PlayerRow: React.FC<PlayerRowProps> = ({ player, onClick,estimate }) => {
   const Icon = player.role.includes('BOWLER') ? Activity : player.role.includes('ALL_ROUNDER') ? Sparkles : player.role === 'WICKETKEEPER' ? Shield : player.role.includes('ORDER') || player.role === 'OPENER' || player.role === 'FINISHER' ? Swords : CircleUserRound;
   const status = player.injury ? `Injured · ${player.injury.daysRemaining}d` : player.fatigue > 65 ? `Fatigue · ${100 - player.fatigue}% fitness` : `Form ${player.form} · ${100 - player.fatigue}% fitness`;
   return <button type="button" onClick={onClick} className="active:scale-[0.99] flex min-h-[52px] w-full min-w-0 items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-left transition focus-visible:ring-2 focus-visible:ring-rose-300">
@@ -23,9 +23,9 @@ export const PlayerRow: React.FC<PlayerRowProps> = ({ player, onClick }) => {
       <span className="block truncate text-[11px] text-slate-400">{formatRole(player.role)} · {player.age}y{player.isOverseas ? ' · OS' : ''}</span>
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
         <span className={`truncate text-[11px] ${player.injury ? 'text-rose-400' : player.fatigue > 65 ? 'text-amber-300' : 'text-emerald-300'}`}>{status}</span>
-        <TagChips tags={player.tags} max={2} compact />
+        {!estimate&&<TagChips tags={player.tags} max={2} compact />}
       </span>
     </span>
-    <span className={`flex h-9 min-w-9 shrink-0 items-center justify-center rounded-lg border px-1.5 text-xs sm:text-sm font-black tabular-nums ${ovrTone(getPlayerOverall(player))}`}>{getPlayerOverall(player)}</span>
+    <span className={`flex h-9 min-w-9 shrink-0 items-center justify-center rounded-lg border px-1.5 text-xs sm:text-sm font-black tabular-nums ${estimate?'text-sky-300':ovrTone(getPlayerOverall(player))}`}>{estimate??getPlayerOverall(player)}</span>
   </button>;
 };

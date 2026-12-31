@@ -1,3 +1,4 @@
+import {context} from '../../engine/intelligence'
 import {ClubPanel} from '../components/ClubPanel'
 import React, { useState, useMemo } from 'react';
 import { Wand2, Plane, Shield, Star, ArrowUp, ArrowDown, GripVertical, Zap, X, Lock, Users, Filter, ChevronDown } from 'lucide-react';
@@ -320,7 +321,7 @@ export const SquadScreen: React.FC = () => {
                           )}
                         </button>
                         <div className="truncate text-[10px] text-slate-400">
-                          {formatRole(p.role)} • B:{getBattingRating(p)} • W:{getBowlingRating(p)}
+                          {!game.manager?.quiet&&context(p).positions[idx]<61 && <span className="text-amber-400">Outside preferred role / </span>}{formatRole(p.role)} • B:{getBattingRating(p)} • W:{getBowlingRating(p)}
                         </div>
                       </div>
                     </div>

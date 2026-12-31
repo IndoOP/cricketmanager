@@ -1,3 +1,4 @@
+import { profile } from '../../engine/intelligence';
 import {Dossier} from './ManagerPanels'
 import React from 'react';
 import { createPortal } from 'react-dom';
@@ -35,6 +36,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
         .filter((p): p is NonNullable<typeof p> => Boolean(p && p.id !== player.id && (p.age >= 27 || getPlayerOverall(p) >= 80)))
     : [];
   const known = game ? getKnownRatings(game, player.id) : null;
+  const intel = profile(player);
   const ovr = known ? known.ovrMid : getPlayerOverall(player);
   const displayOvr = known ? known.displayOvr : String(ovr);
   const bat = known && !known.exact ? known.batMin : getBattingRating(player);
@@ -65,7 +67,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
               </p>
               {player.tags && player.tags.length > 0 && (
                 <div className="mt-2">
-                  <TagChips tags={player.tags} max={6} />
+                  {(!known||known.exact)&&<TagChips tags={player.tags} max={6} />}
                 </div>
               )}
             </div>
@@ -85,7 +87,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
 
         {game&&<Dossier s={game} p={game.players[player.id]??player}/>}
         {/* Attribute Radar & Condition Trends */}
-        <div className="grid gap-4 border-b border-slate-800 bg-[#0D1424]/70 p-4 sm:grid-cols-2">
+        {known && !known.exact ? null : <div className="grid gap-4 border-b border-slate-800 bg-[#0D1424]/70 p-4 sm:grid-cols-2">
           <div className="flex items-center justify-center">
             {(() => {
               const axes = [
@@ -160,6 +162,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
           </div>
         </div>
 
+        }
         {/* Summary Pills */}
         <div className="grid grid-cols-2 gap-3 border-b border-slate-800 p-4 sm:grid-cols-5">
           <div className="rounded-lg bg-slate-800/60 p-2.5 text-center">
@@ -172,7 +175,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
           </div>
           <div className="rounded-lg bg-slate-800/60 p-2.5 text-center">
             <div className="text-xs text-slate-400">Fielding</div>
-            <div className={`text-lg font-bold ${attrColor(fld)}`}>{fld}</div>
+            <div className={`text-lg font-bold ${known&&!known.exact?'text-slate-400':attrColor(fld)}`}>{known&&!known.exact?'?':fld}</div>
           </div>
           <div className="rounded-lg bg-slate-800/60 p-2.5 text-center">
             <div className="text-xs text-slate-400">Form / Morale</div>
@@ -246,7 +249,15 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
           </div>
         )}
 
-        {/* Attributes Grid */}
+        {(!known || known.exact) && <>
+        <details className="p-4 text-xs text-slate-300">
+          <summary className="cursor-pointer font-bold text-rose-400">{intel.primary[0]} / Roles and technique</summary>
+          <p className="my-2">{intel.secondary.map(([role])=>role).join(' / ')}</p><p>{intel.traits.join(' / ')}</p>
+          {Object.entries({Positions:Object.fromEntries(intel.positions.map((v,i)=>[i+1,v])),Bowling:{Powerplay:intel.phases[0],Middle:intel.phases[1],Death:intel.phases[2]},Roles:intel.roles,Batting:intel.bat,Delivery:intel.bowl,Fielding:intel.field,Mental:intel.mind}).map(([title,group])=>
+            <div key={title}><h4 className="my-2 font-bold">{title}</h4><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {Object.entries(group).map(([k,v])=><div key={k} className="capitalize">{k.replace(/([a-z])([A-Z])/g,'$1 $2')} {v}<ProgressBar value={Number(v)} tone="crimson"/></div>)}
+            </div></div>)}
+        </details>
         <div className="grid gap-4 p-5 sm:grid-cols-3">
           <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-3.5">
             <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -293,6 +304,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({ player, teamName, onCl
           </div>
         </div>
 
+        </>}
         {/* Season & Career Stats */}
         <div className="border-t border-slate-800 p-5">
           <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">Season & Career Statistics</h3>

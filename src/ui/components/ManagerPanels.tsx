@@ -1,3 +1,6 @@
+import {leadership,talk} from '../../engine/director'
+import {scoutSummary} from '../../engine/scoutingEngine'
+import {hireAlumnus,phases,progress} from '../../engine/pathways'
 import { useState } from 'react';
 import { Activity, ArrowUpRight, ChartNoAxesCombined, Landmark, Users } from 'lucide-react';
 import { useGameStore } from '../../state/gameStore';
@@ -134,6 +137,11 @@ export function Office({ s }: { s: GameState }) {
               </button>
             </>
           )}
+          <h3>Retired players available for staff roles</h3>
+          <p>Appointments cost ₹2 Cr and replace the coach in that role or the lowest-rated scout on the same salary.</p>
+          {s.alumni?.filter(x=>!x.hiredBy&&year-x.season<=3).map(x=>
+            <button key={x.id} disabled={funds<2} onClick={()=>manage(g=>hireAlumnus(g,x.id))}>
+            Hire {s.players[x.id]?.name} · {x.job.replaceAll('_',' ')} · {x.rating}</button>)}
           {buy('medical', 'Sports medicine specialist', !!p.medical)}
           <p>Faster rehab · ₹1 Cr annual salary.</p>
         </>
@@ -370,7 +378,7 @@ export function Dossier({ s, p }: { s: GameState; p: Player }) {
         Player DNA and analytics
       </summary>
       <p>
-        {style.bat} · {style.shot.replace('_', ' ').toLowerCase()} · {isBowlerOption(p) ? style.bowl + ' · ' : ''}
+        {style.approach} · {style.shot.replace('_', ' ').toLowerCase()} · {isBowlerOption(p) ? style.bowl + ' · ' : ''}
         {formatRole(d?.preferred ?? p.role)}
       </p>
       <div className="ops-grid">
@@ -397,12 +405,21 @@ export function Dossier({ s, p }: { s: GameState; p: Player }) {
       ) : (
         <p>Reach 80% scouting knowledge to reveal personality, professionalism and development rate.</p>
       )}
+      {p.pathway?.domesticTeam&&<p>Domestic team · {p.pathway.domesticTeam} {reveal&&' / '+p.pathway.curve+' development'}</p>}
+      {own&&isBowlerOption(p)&&<label>Bowling retraining · {Math.round(100*progress(p.pathway?.bowlingWeeks,p.pathway?.bowlingGames))}%
+        <select value={p.pathway?.bowlingGoal??''} onChange={e=>manage(g=>{
+          const path=g.players[p.id].pathway??={}
+          path.bowlingGoal=phases.find(x=>x===e.target.value)
+          path.bowlingGames=path.bowlingWeeks=0
+        })}><option value="">No active assignment</option>{phases.map(x=><option key={x} disabled={p.pathway?.trained?.[x]}>{x}</option>)}</select>
+        {p.pathway?.bowlingGoal&&<span>Practice {(p.pathway.bowlingWeeks??0).toFixed(1)}/6 · Bowl six legal balls in this phase in three matches ({Math.min(3,p.pathway.bowlingGames??0)}/3).</span>}
+      </label>}
       {d?.origin && <p>{d.origin}</p>}
       {d?.event && <strong>{d.event}</strong>}
       {d?.call && <p>First international call-up · S{d.call}</p>}
       {own && roles.includes(p.role) && (
         <label>
-          Retrain batting role · {d?.weeks ?? 0} / 5–6 weeks
+          Retrain batting role · {(d?.weeks??0).toFixed(1)}/6 practice units · {Math.min(3,p.pathway?.battingGames??0)}/3 appearances in role
           <select
             value={d?.goal ?? ''}
             onChange={(e) =>
@@ -410,6 +427,7 @@ export function Dossier({ s, p }: { s: GameState; p: Player }) {
                 const plan = (g.players[p.id].development ??= {});
                 plan.goal = (e.target.value || undefined) as PlayerRole | undefined;
                 plan.weeks = 0;
+                (g.players[p.id].pathway??={}).battingGames=0;
               })
             }
           >
@@ -438,7 +456,40 @@ export function Dossier({ s, p }: { s: GameState; p: Player }) {
             : 'Ask to postpone retirement · needs 50 morale'}
         </button>
       )}
+      {!own&&<p>{scoutSummary(s,p)}</p>}
+      {own&&<>
+        <h3>Dressing room · captaincy {leadership(p)}/100</h3>
+        <p>Morale {p.morale} · happiness {p.happiness} · team cohesion {s.teams[s.userTeamId].dressingRoomCohesion}</p>
+        {p.room?.club===s.userTeamId&&<>
+          <p>Playing time {p.room.opportunity} · role satisfaction {p.room.role} · trust {p.room.trust}</p>
+          {p.room.concern&&<strong>{p.room.concern}</strong>}
+          <button disabled={s.clock.seasonNumber*1000+s.clock.day-(p.room.lastTalk??-1000)<14} onClick={()=>manage(g=>talk(g,g.players[p.id]))}>Discuss selection · once per fortnight</button>
+        </>}
+        {!!p.seasonHistory?.length&&<p>Overall trend · {p.seasonHistory.map(y=>'S'+y.seasonNumber+' '+y.ovrAtEnd).join(' / ')}</p>}
+      </>}
       <h3>Career tracking</h3>
+      {!!p.rotation?.balls&&<p>Strike rotation · {(100*p.rotation.turned/p.rotation.balls).toFixed(1)}% singles or threes on {p.rotation.balls} legal non-boundary balls.</p>}
+      <div className="ops-grid">{['bat','bowl'].map(side=><div key={side}>
+        <b>{side==='bat'?'Strike rate':'Economy'}</b>
+        {['Powerplay','Middle','Death'].map(phase=>{
+          const [n,r]=stats[side+' '+phase]??[0,0]
+          const rate=n?r*(side==='bat'?100:6)/n:0
+          return <div key={phase}><p>{phase} · {n?rate.toFixed(1):'—'} ({n} balls)</p>
+          <div className="h-1.5 rounded bg-slate-700"><div className="h-full rounded bg-emerald-400" style={{width:Math.min(100,rate/(side==='bat'?2.5:.16))+'%'}}/></div></div>
+        })}
+      </div>)}</div>
+      <h3>Matchup heatmap · runs per 100 balls</h3>
+      <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
+        {opponents.slice(0,12).map(([id,[balls,runs,outs]])=><div key={id} className={'rounded p-2 text-xs '+(balls<18?'bg-slate-800':runs/balls>1.5?'bg-emerald-900':'bg-rose-950')}>
+          {s.players[id]?.name} · {balls?Math.round(100*runs/balls):'—'}<br/>{balls} balls · {outs} outs
+        </div>)}
+      </div><p>Grey cells have fewer than 18 balls. Green indicates a strike rate above 150.</p>
+      <details><summary>Bowling matchups</summary>
+        {Object.values(s.players).filter(q=>q.duels?.[p.id]).sort((a,b)=>b.duels![p.id][0]-a.duels![p.id][0]).map(q=>{
+          const [balls,runs,outs]=q.duels![p.id]
+          return <p key={q.id}>{q.name} · {runs} runs off {balls} · {outs} wickets {balls<18?'· small sample':''}</p>
+        })}
+      </details>
       {!stats.bat && !stats.bowl && <p>Ball data will appear after a match.</p>}
       {Object.entries(stats).map(([key, [balls, runs, wk, dots, bounds, xr, xw]]) => (
         <div key={key} className="ops-data">
@@ -455,7 +506,7 @@ export function Dossier({ s, p }: { s: GameState; p: Player }) {
             {Math.round((100 * bounds) / Math.max(1, balls))}% boundaries
           </p>
           <strong>
-            Expected {xr.toFixed(1)} runs · {xw.toFixed(2)} wickets
+            {key.startsWith('bowl')?'Economy '+(6*runs/Math.max(1,balls)).toFixed(2)+' · '+(wk?(balls/wk).toFixed(1):'—')+' balls/wicket · '+(xr-runs).toFixed(1)+' runs prevented':'SR '+(100*runs/Math.max(1,balls)).toFixed(1)+' · '+(runs-xr).toFixed(1)+' runs above expected'}<br/>Expected {xr.toFixed(1)} runs · {xw.toFixed(2)} wickets {balls<30?'· small sample':''}
           </strong>
         </div>
       ))}
